@@ -73,10 +73,19 @@ pub struct CursorPage<T, C> {
 }
 
 pub async fn finalized(id: i64) -> laravel::Result<ResultSummary> {
+    result_for(id, None).await
+}
+
+pub(super) async fn finalized_for_token(id: i64, token: &[u8]) -> laravel::Result<ResultSummary> {
+    result_for(id, Some(token)).await
+}
+
+async fn result_for(id: i64, token: Option<&[u8]>) -> laravel::Result<ResultSummary> {
     db::query!(
-        "SELECT attempt_id, correct_count, incorrect_count, unanswered_count, total_questions,
-                score_10::text AS score, elapsed_seconds, status
-         FROM v_attempt_results WHERE attempt_id = {id}"
+        "SELECT r.attempt_id, r.correct_count, r.incorrect_count, r.unanswered_count, r.total_questions,
+                r.score_10::text AS score, r.elapsed_seconds, r.status
+         FROM v_attempt_results r JOIN exam_attempts a ON a.id = r.attempt_id
+         WHERE r.attempt_id = {id} AND ({token}::bytea IS NULL OR a.token_hash = {token})"
     )
     .select_one_as()
     .await?

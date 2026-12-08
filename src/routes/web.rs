@@ -24,7 +24,7 @@ pub fn routes(route: &mut Router) {
     });
     route
         .post("/api/v1/public/exams/{code}/join", attempts::join)
-        .middleware(Throttle::per_minute(300).bucket("exam-join"));
+        .middleware(crate::http::middleware::limit_exam_joins);
     route.get("/admin/login", teacher_sessions::create);
     route
         .post("/admin/login", teacher_sessions::store)

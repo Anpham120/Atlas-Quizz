@@ -7,6 +7,19 @@ use laravel::db;
 use laravel::testing::prelude::*;
 
 #[laravel::test]
+async fn the_public_join_quota_rejects_requests_above_capacity(app: Application) {
+    let path = "/api/v1/public/exams/TESTJOIN/join";
+    for _ in 0..300 {
+        app.post(path).json(json!({})).await.assert_unprocessable();
+    }
+    app.post(path)
+        .json(json!({}))
+        .await
+        .assert_status(429)
+        .assert_header("Retry-After", "60");
+}
+
+#[laravel::test]
 async fn only_published_versions_are_public_and_join_cookies_are_bound(app: Application) -> laravel::Result<()> {
     identity::bootstrap("teacher", "fixture-publication-password".into()).await?;
     let teacher = Teacher::account().await?.unwrap();

@@ -202,18 +202,15 @@ pub async fn heartbeat(id: i64, token: &str) -> laravel::Result<()> {
     .await
 }
 
-pub async fn submit(id: i64, token: &str) -> laravel::Result<super::attempts::AttemptStatus> {
-    db::transaction(async |_| {
-        let attempt = lock(id, token).await?;
-        if attempt.status == "in_progress" {
-            db::query!("UPDATE exam_attempts SET status = 'submitted' WHERE exam_attempts.id = {id}")
-                .update()
-                .await?;
-        }
-        Ok(())
-    })
+pub async fn submit(id: i64, token: &str) -> laravel::Result<super::results::ResultSummary> {
+    let token = digest_token(token);
+    db::query!(
+        "UPDATE exam_attempts SET status = 'submitted'
+         WHERE id = {id} AND token_hash = {token} AND status = 'in_progress'"
+    )
+    .update()
     .await?;
-    super::attempts::authorized_status(id, token).await
+    super::results::finalized_for_token(id, &token).await
 }
 
 pub async fn expire_due() -> laravel::Result<()> {

@@ -86,9 +86,7 @@ pub async fn confirm(
 }
 
 pub async fn submit(Params(id): Params<i64>, request: Request) -> laravel::Result<Response> {
-    let token = token(&request, id)?;
-    crate::actions::answers::submit(id, &token).await?;
-    private_json(crate::actions::results::summary(id, &token).await)
+    private_json(crate::actions::answers::submit(id, &token(&request, id)?).await)
 }
 
 pub async fn heartbeat(Params(id): Params<i64>, request: Request) -> laravel::Result<Response> {
