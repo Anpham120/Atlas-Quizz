@@ -74,9 +74,16 @@ export ATLAS_ALLOW_LOAD=staging
 k6 run load-tests/exam.js
 ```
 
-Mặc định script mở 100 lượt. Đặt `ATLAS_SPIKE=yes` để bỏ thời gian suy nghĩ, hoặc cấp `ATLAS_EXAM_PASSWORD` qua môi trường cho bài đo đề có mật khẩu. Để đo hết giờ, xuất bản một fixture có thời hạn một phút và chạy với `ATLAS_EXPECT_TIMEOUT=yes`. Ghi lại cấu hình VPS, vị trí máy tải, fixture, số lượt chốt, tỷ lệ lỗi và p50/p95/p99 của từng lần chạy. Kết quả trên VPS nằm trong [báo cáo tiến độ](docs/PROGRESS.md).
+Mặc định script mở 100 lượt. Dùng `ATLAS_WORKLOAD` để chọn tình huống riêng và `ATLAS_VUS` để đặt số người thi mô phỏng.
 
-[Workflow kiểm thử tải](.github/workflows/staging-load.yml) chạy k6 trên runner GitHub-hosted, tách khỏi VPS. Workflow đọc URL và short code từ `ATLAS_QUIZZ_STAGING_URL` và `ATLAS_QUIZZ_STAGING_CODE` trong GitHub Actions Secrets. Trên nhánh `staging/atlas-load`, push có `[run staging load]` trong commit message sẽ chạy bài tải. Kịch bản dùng ID của lần chạy để đối chiếu lượt thi trong PostgreSQL và báo độ trễ riêng cho join, tải câu, lưu, xác nhận và nộp bài.
+- `password` dùng đề có mật khẩu và đọc mật khẩu từ `ATLAS_EXAM_PASSWORD`. Workflow dùng 2 người thi để đo với giới hạn hai tác vụ xác minh mật khẩu chạy đồng thời của ứng dụng.
+- `spike` cho 100 lượt bắt đầu nộp trong cùng cửa sổ hai giây.
+- `timeout` dùng đề một phút. Fixture cần thêm ít nhất một câu bỏ trống để kiểm tra lưu sau hạn. Workflow dùng 10 người thi.
+- `reconnect` cho 100 lượt tạm ngưng sau lần lưu đầu, tải lại đáp án, gửi thử một bản sửa xung đột và tiếp tục làm bài.
+
+[Workflow kiểm thử tải](.github/workflows/staging-load.yml) chạy k6 trên runner GitHub-hosted, tách khỏi VPS. Cấu hình URL và mã đề chuẩn bằng `ATLAS_QUIZZ_STAGING_URL` và `ATLAS_QUIZZ_STAGING_CODE` trong GitHub Actions Secrets. Bộ tình huống riêng cần thêm mã đề `ATLAS_QUIZZ_PASSWORD_CODE`, `ATLAS_QUIZZ_TIMEOUT_CODE` và mật khẩu fixture `ATLAS_QUIZZ_EXAM_PASSWORD`. Trên nhánh `staging/atlas-load`, push với `[run staging load]` chạy bài tải chuẩn, còn `[run staging scenarios]` chạy bốn tình huống riêng.
+
+Dùng ID lần chạy để đối chiếu lượt thi trong PostgreSQL. Ghi cấu hình VPS, vùng máy tải, fixture, số lượt chốt, tỷ lệ lỗi và p50/p95/p99, gồm độ trễ riêng cho vào đề, tải câu, lưu, xác nhận và nộp bài. Kết quả trên VPS nằm trong [báo cáo tiến độ](docs/PROGRESS.md).
 
 ## Atlas Connect cục bộ
 

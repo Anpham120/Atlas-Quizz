@@ -104,7 +104,23 @@ Gỡ demo WebGPU, route/API mẫu, seed user và worker mẫu từ skeleton vừ
 - Bản `b45526b` kiểm tra request trình duyệt HTTPS cùng nguồn trước khi bỏ ghi phiên web trên API thí sinh. Kiểm thử HTTP bao gồm sai nguồn, thiếu cookie lượt thi và client dùng CSRF dự phòng. Chromium qua HTTPS staging xác nhận page vẫn cấp phiên web, join vẫn cấp cookie lượt thi, và join, save, confirm, submit không gửi lại phiên web. Trong bài tải với quota PostgreSQL, bảng sessions ghi nhận 100 insert và một update. Cluster PostgreSQL ghi nhận 2.033 lần đồng bộ WAL so với 3.330 ở cấu hình trước cùng vùng runner. P95 upstream còn 12 ms cho lưu, 14 ms cho xác nhận và 9 ms cho nộp. Đợt join có p95 upstream 4.255 ms. [Lần chạy với quota PostgreSQL](https://github.com/Anpham120/Atlas-Quizz/actions/runs/48144087501/attempts/1)
 - Cùng binary, bật quota cục bộ trên VPS một tiến trình đưa p95 upstream của join xuống 136 ms, tải câu xuống 34 ms và toàn bộ request xuống 112 ms. P95 đầu cuối 323 ms, trong đó join lần đầu 346 ms. PostgreSQL ghi nhận 100 phiên web mới từ lần mở trang, 0 cập nhật phiên web và 1.823 lần đồng bộ WAL. Đã xác nhận 100 lượt, 100 receipt, 600 đáp án và 100 kết quả đúng. [Lần chạy với quota cục bộ](https://github.com/Anpham120/Atlas-Quizz/actions/runs/48144087501/attempts/2)
 - Staging chạy release `48d586c` với pool 16 và quota trong bộ nhớ của một tiến trình. Workload chuẩn 100 VU đạt p95 đầu cuối 293,65 ms so với ngưỡng 300 ms, 3.400/3.400 kiểm tra và 0 lỗi trong 2.400 request. PostgreSQL đối chiếu 100 lượt duy nhất, 100 receipt, 600 đáp án đã xác nhận và 100 kết quả đúng. P95 upstream tổng là 71 ms, join 101 ms và tải trang câu 5 ms. P95 riêng join lần đầu từ runner là 327,15 ms. Cửa sổ đo ghi nhận 100 phiên web mới, 0 cập nhật phiên web và 1.795 lần đồng bộ WAL. [Lần chạy đạt ngưỡng chuẩn](https://github.com/Anpham120/Atlas-Quizz/actions/runs/48144876327)
-- Cổng nghiệm thu còn các phép đo riêng lạnh/ấm, mật khẩu, nhập lô, đỉnh nộp, timeout và hồi kết nối dưới tải, cùng kiểm chứng retention bản sao ngoài VPS. README có lệnh staging và cách chạy tải.
+
+### Tình huống riêng trên HTTPS staging
+
+Workflow dùng cùng release `48d586c`, PostgreSQL pool 16 và quota của một tiến trình. Mỗi người thi xác nhận sáu trong mười câu. Máy phát tải GitHub-hosted chạy lần lượt từng tình huống. Ngưỡng p95 đầu cuối là 300 ms và tỷ lệ lỗi HTTP ngoài lỗi nghiệp vụ dự kiến dưới 1%. [Lần chạy trên GitHub Actions](https://github.com/Anpham120/Atlas-Quizz/actions/runs/48188197624)
+
+| Tình huống | Khu vực runner | Người thi | p50 | p95 | p99 | Lỗi HTTP | Lượt chốt |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Xác minh mật khẩu | westus2 | 2 | 182,31 ms | 190,28 ms | 264,06 ms | 0/48 | 2 |
+| Nộp dồn | us-east-1 | 100 | 278,07 ms | **354,30 ms** | 366,86 ms | 0/2.400 | 100 |
+| Hết giờ | us-west-2 | 10 | 227,96 ms | 242,54 ms | 290,64 ms | 0/260 | 10 |
+| Kết nối lại và thử lưu | us-west-2 | 100 | 226,68 ms | **468,52 ms** | 639,67 ms | 0/2.600 | 100 |
+
+- Đề có mật khẩu dùng hai lượt đồng thời theo giới hạn hai tác vụ Argon2id. P95 vào đề lần đầu là 267,77 ms, thử lại là 181,73 ms. PostgreSQL xác nhận hai lượt, hai receipt, 12 đáp án đã xác nhận và hai điểm 6/10.
+- Trong đợt nộp dồn, cả 100 lượt bắt đầu gửi trong cửa sổ hai giây. PostgreSQL xác nhận 100 lượt duy nhất, 100 receipt, 600 đáp án và 100 điểm 6/10. Thời điểm chốt trong PostgreSQL nằm trong khoảng 58 ms. P95 nộp lần đầu từ runner là 366,86 ms. Nginx đo p95 upstream 82 ms cho toàn đợt và 92 ms cho đường dẫn nộp, gộp cả lần đầu và retry. Đợt này còn vượt ngưỡng đầu cuối.
+- Đề một phút trả kết quả `expired` cho cả 10 lượt, từ chối ghi đáp án mới bằng HTTP 409 và giữ điểm khi thử nộp lại. Tất cả 360 assertion đạt. HTTP 409 được mong đợi riêng ở lần thử lưu sau hạn.
+- Bài tải kết nối lại mô phỏng tạm ngưng sau lần lưu đầu rồi tải lại câu hỏi. Cả 100 lượt khôi phục đúng lựa chọn và revision, nhận 409 khi gửi lựa chọn xung đột và tiếp tục làm bài. Tất cả 3.700 assertion đạt. P95 upstream của lần chạy là 300 ms tại đường dẫn lưu và 341 ms khi xác nhận. P95 đầu cuối nộp lần đầu là 234,77 ms. Chromium qua `tests/browser_smoke.py` trên database fixture cục bộ cũng kiểm tra thao tác chọn đáp án khi thực sự chuyển trình duyệt sang ngoại tuyến, đồng bộ lúc có mạng và giữ lựa chọn khi tải lại.
+- Đối chiếu độc lập theo ID workflow xác nhận 212 lượt duy nhất, 212 receipt và 1.272 đáp án lưu và xác nhận đúng revision. Cả 212 kết quả đều có điểm 6/10 và bốn câu bỏ trống. Bài tải chuẩn đã đạt ngưỡng ở lần chạy trước. Phase 6 còn ngưỡng p95 của nộp dồn và kết nối lại, phép đo khởi động lạnh và nhập lô đồng thời, cùng kiểm chứng bản sao lưu ngoài VPS.
 
 ## Phase 7 — Atlas Connect thử nghiệm cục bộ
 
