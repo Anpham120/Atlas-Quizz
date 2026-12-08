@@ -1,6 +1,6 @@
 # Atlas Quizz
 
-Nền tảng thi trắc nghiệm nội bộ. Phase 0 và Phase 1 dựng Laravel Rust, PostgreSQL, giao diện Inertia và luồng quản trị dành cho một giáo viên. Lộ trình câu hỏi, nhập TXT, xuất bản, làm bài và Atlas Connect nằm trong [Master Prompt](ATLAS_QUIZZ_MASTER_PROMPT.md).
+Atlas Quizz là nền tảng thi trắc nghiệm nội bộ trên Laravel Rust, PostgreSQL và React Inertia. Giáo viên quản lý ngân hàng câu hỏi, nhập đề từ TXT, duyệt, xuất bản và chia sẻ bằng link hoặc mã QR. Người thi nhập tên, làm bài trên trình duyệt và xem kết quả riêng của mình. Giáo viên theo dõi lượt làm và xếp hạng theo phiên bản đề. Yêu cầu đầy đủ nằm trong [Master Prompt](ATLAS_QUIZZ_MASTER_PROMPT.md).
 
 ## Yêu cầu
 
@@ -29,7 +29,7 @@ cargo run --locked
 
 Giữ mật khẩu PostgreSQL của volume đã khởi tạo cho những lần chạy sau. Khi dùng PostgreSQL có sẵn, đặt DATABASE_URL trong .env và dùng một database riêng cho Atlas Quizz. Lệnh atlas:teacher hỏi tên, mật khẩu và xác nhận qua terminal, sau đó từ chối tạo tài khoản thứ hai. Mật khẩu cần ít nhất 12 ký tự và tối đa 72 byte.
 
-Mở http://127.0.0.1:8000/ và dùng nút **Quản trị**. GET /healthz kiểm tra tiến trình. GET /readyz cần truy cập được PostgreSQL và thấy các đối tượng schema chính. Dùng npm run dev sau khi migrate để chạy Vite và Rust với theo dõi thay đổi.
+Mở http://127.0.0.1:8000/ và dùng nút **Quản trị**. Chọn **Nhập TXT** để xem mẫu, kiểm tra nội dung và gửi đề vào **Chờ duyệt**. Sau khi duyệt, mở **Đề thi** để chia sẻ link hoặc đóng đề khi cần. Dùng **Kết quả** trong trang phiên bản đề để xem tiến độ người thi. `GET /healthz` kiểm tra tiến trình. `GET /readyz` kiểm tra kết nối và schema PostgreSQL. Dùng `npm run dev` sau khi migrate để chạy Vite và Rust với theo dõi thay đổi.
 
 Trên VPS đã chuẩn bị sẵn trong workspace này, dùng lại .env và PostgreSQL đang chạy. Các lệnh sau mở ứng dụng lần đầu từ Bash trên VPS.
 
@@ -55,8 +55,29 @@ npm run build
 npm audit --audit-level=high
 ```
 
+Để chạy luồng trình duyệt trên database fixture, chạy binary với asset đã build, rồi đặt `ATLAS_BROWSER_TEST_URL`, `ATLAS_BROWSER_TEST_USER`, `ATLAS_BROWSER_TEST_PASSWORD` và chạy `python tests/browser_smoke.py` với Python `playwright==1.49.1` đã cài Chromium. CI chạy smoke Chromium và MCP, sau đó đóng gói artifact Linux gồm binary, views và asset build.
+
 ## Binary Linux và asset
 
 Build bằng cargo build --locked --release và npm ci && npm run build. Chạy target/release/atlas-quizz với thư mục làm việc chứa resources/views, public/build và cấu hình môi trường. Reverse proxy HTTPS phục vụ trang Inertia, asset và endpoint chung origin. Giữ Host khớp hostname trong APP_URL khi proxy và khi probe trực tiếp qua loopback. Dùng APP_ENV=production, APP_DEBUG=false, APP_URL=https://<hostname> và APP_KEY riêng qua secret của môi trường. Giữ binary trên loopback khi reverse proxy chạy cùng máy.
 
-Chạy atlas-quizz migrate --force với thông tin kết nối của role migration. Dùng một role runtime tách riêng với quyền đọc bảng phục vụ trang quản trị và đọc/ghi session, cache. Xem [kiến trúc](docs/ARCHITECTURE.md) để biết ranh giới quyền. Tiến độ triển khai và các test đã chạy nằm trong [báo cáo](docs/PROGRESS.md).
+Chạy `atlas-quizz migrate --force` với role migration trước khi khởi động binary mới. Dùng role runtime riêng theo [quyền PostgreSQL](docs/ARCHITECTURE.md#database-và-vận-hành). Với Nginx trên cùng máy, dùng [cấu hình proxy](infrastructure/nginx/atlas-quizz.conf) trong virtual host HTTPS và bật `ATLAS_TRUST_LOCAL_PROXY=true`. `ATLAS_LOCAL_METRICS=true` bật `/metrics` cho scrape qua loopback. Kết quả kiểm tra nằm trong [báo cáo tiến độ](docs/PROGRESS.md).
+
+## Kiểm thử tải trên staging
+
+Xuất bản một đề fixture có ít nhất sáu câu, đặt đáp án đúng ở B trong các câu đầu dùng cho fixture và dùng chế độ phản hồi tức thì cho lượt kiểm tra xác nhận. Chạy từ máy phát tải độc lập với VPS, với URL HTTPS staging đã được cấp phép và short code của đề fixture.
+
+```bash
+export ATLAS_STAGING_URL=https://staging.example.invalid
+export ATLAS_STAGING_CODE=REPLACE_ME
+export ATLAS_ALLOW_LOAD=staging
+k6 run load-tests/exam.js
+```
+
+Mặc định script mở 100 lượt. Đặt `ATLAS_SPIKE=yes` để bỏ thời gian suy nghĩ, hoặc cấp `ATLAS_EXAM_PASSWORD` qua môi trường cho bài đo đề có mật khẩu. Để đo hết giờ, xuất bản một fixture có thời hạn một phút và chạy với `ATLAS_EXPECT_TIMEOUT=yes`. Ghi lại cấu hình VPS, vị trí máy tải, fixture, số lượt chốt, tỷ lệ lỗi và p50/p95/p99 của từng lần chạy. Bài tải 100 người và bài tải hỗn hợp với Atlas Connect đang chờ staging.
+
+## Atlas Connect cục bộ
+
+Chạy ứng dụng trên loopback với `APP_ENV=local` và `ATLAS_LOCAL_MCP=true`. Đăng nhập Giáo viên, vào **Atlas Connect**, chọn quyền đọc, ghi hoặc gửi duyệt khi cấp credential. Sao chép token lúc tạo và truyền header `Authorization: Bearer <token>` đến endpoint Streamable HTTP `http://127.0.0.1:8000/mcp`. Thu hồi credential trong cùng trang quản trị. Bản chạy production vô hiệu hóa endpoint này. Remote Atlas Connect cần issuer OAuth và kiểm thử client qua HTTPS staging.
+
+Smoke test dùng Python SDK chính thức `mcp==1.26.0` trên database fixture riêng. Cấp `ATLAS_MCP_TEST_URL`, `ATLAS_MCP_TEST_USER` và `ATLAS_MCP_TEST_PASSWORD` qua môi trường, rồi chạy `python tests/mcp_smoke.py`.

@@ -8,7 +8,7 @@ Atlas Quizz là modular monolith trên Laravel Rust, Axum và Tokio. Binary Linu
 - Giữ version câu hỏi và đề thi bất biến sau khi seal/publish. Dùng khóa hàng cha cho giao dịch đổi version và nguồn thời gian PostgreSQL cho hạn làm bài.
 - Tách dữ liệu xác thực quản trị và credential lượt thi. Các view kết quả chỉ phục vụ service nội bộ.
 - Tách liveness của tiến trình và readiness của PostgreSQL.
-- MCP là adapter Phase 7 dùng chung application services. Technical spike kiểm tra điểm ghép route và runtime. OAuth và client thật thuộc Phase 7.
+- Điểm ghép MCP chuyển request Laravel sang Tower service của rmcp và dùng chung application services với web.
 
 ## API của Laravel Rust 0.2.0
 
@@ -24,8 +24,21 @@ Migration Rust gọi SQL của Phụ lục A qua AnyTransaction và unprepared �
 
 Bảng sessions do Laravel quản lý thay cho admin_sessions tham chiếu. Session payload được mã hóa, cookie HttpOnly, SameSite=Lax mặc định, Secure ở production. Guard Laravel tìm admin qua bảng admin_accounts và kiểm tra dấu vân tay hash của session. Khi đăng nhập, service kiểm tra Argon2id trước khi gọi Auth::login. Khi đăng xuất, Laravel xóa session cũ và thay ID, CSRF token. Login có giới hạn theo IP và giới hạn chung qua PostgreSQL cache, với tối đa hai tác vụ Argon2id chạy đồng thời trong một process.
 
-### Database và vận hành
+## Đề thi và lượt làm
 
-- Role migration sở hữu bảng, view và trigger. Chạy lệnh bootstrap bằng role có quyền INSERT admin_accounts. Role chạy ứng dụng Phase 1 cần USAGE trên schema, SELECT trên admin_accounts, questions, exam_versions, exams, exam_attempts và quyền SELECT/INSERT/UPDATE/DELETE trên sessions, cache và cache_locks. Giữ quyền bổ sung của các phase sau theo truy vấn thực tế.
-- /healthz chạy trước web middleware. /readyz dùng query có hạn 2 giây và kiểm tra các bảng cùng view chính của schema bằng kết nối runtime. Session và bộ giới hạn đăng nhập dùng PostgreSQL cùng instance.
-- Deploy đặt working directory chứa resources/views và public/build. Dùng HTTPS qua reverse proxy và khai báo đúng proxy tin cậy để limiter nhận địa chỉ client. Binary đã chạy được trên Ubuntu 24.04.4 x86_64. Các phép đo tải 100 người, backup/restore và cấu hình staging theo Phase 6.
+Import TXT và Atlas Connect ghi cùng dịch vụ draft. Mỗi lô khóa hàng phiên bản đề và lưu receipt với hash của nội dung hợp lệ trong giao dịch. Published version tham chiếu question version đã seal. Publish đặt short code, trạng thái và con trỏ trên đề trong cùng giao dịch. Short code đã cấp giữ ổn định qua lần xuất bản tiếp theo.
+
+Join lưu receipt theo đề và hash nonce. APP_KEY ký credential lượt làm bằng HMAC phân miền. PostgreSQL lưu SHA-256 của credential, trình duyệt giữ credential trong cookie HttpOnly theo lượt làm. Giữ APP_KEY trong quá trình triển khai lại để người thi có thể mở lại phiên và replay join. Mỗi route lượt làm kiểm tra credential và dùng phép chiếu dữ liệu riêng cho câu hỏi, xác nhận đáp án hoặc kết quả cuối.
+
+Autosave lưu hàng đợi chưa đồng bộ theo lượt trong IndexedDB. Server dùng revision và khóa hàng lượt làm để phối hợp lưu, xác nhận và nộp. Hạn dựa trên thời gian PostgreSQL, được kiểm tra ngay trong request và tác vụ Laravel chạy mỗi 5 giây. Khóa `SKIP LOCKED` cho phép chốt theo lô trong khi request đang xử lý lượt khác. Các view PostgreSQL tính kết quả và xếp hạng trên từng phiên bản. Giám sát dùng `last_seen_at` cùng polling có giới hạn.
+
+## Atlas Connect
+
+`POST /mcp` dùng rmcp Streamable HTTP với credential cục bộ. Route chỉ bật khi `APP_ENV=local`, `ATLAS_LOCAL_MCP=true` và client qua loopback. Credential ngẫu nhiên được lưu dưới dạng SHA-256 và hết hạn sau bảy ngày. Mỗi request kiểm tra connection, thu hồi, phạm vi và quota. Dịch vụ khóa connection đang hoạt động trong giao dịch sửa draft. Teacher chuyển draft chờ duyệt qua luồng review thông thường. Production cần issuer OAuth 2.1 + PKCE có audience/resource, expiry và revocation đã kiểm chứng.
+
+## Database và vận hành
+
+- Role migration sở hữu đối tượng. Lệnh bootstrap cần `INSERT` trên `admin_accounts`. Role runtime cần `USAGE` trên schema và các sequence ứng dụng, quyền đọc các bảng mà service dùng và ba view kết quả. Cấp `INSERT, UPDATE` trên `questions`, `question_versions`, `exams`, `exam_versions`, `exam_attempts`, `attempt_answers`. Cấp `INSERT` trên `question_options`, `import_batches`, `join_receipts`. Cấp `INSERT, UPDATE, DELETE` trên `exam_questions`, `sessions`, `cache`, `cache_locks`.
+- Khi bật Atlas Connect cục bộ, role runtime cần `SELECT, INSERT, UPDATE` trên `mcp_connections` và `SELECT, INSERT` trên `mcp_credentials`. Probe production kiểm tra tên các đối tượng readiness bằng role runtime. Cấp quyền với vai trò migration và kiểm tra role runtime không sở hữu bảng, không có quyền tạo schema object hoặc `TRUNCATE`.
+- `/healthz` chạy trước web middleware. `/readyz` kiểm tra kết nối và đối tượng schema trong hai giây. Bật `ATLAS_LOCAL_METRICS=true` để scrape số lượng request, lỗi, tổng thời gian theo nhóm, số lượt thi đang mở và số kết nối PostgreSQL qua loopback.
+- Working directory chứa `resources/views` và `public/build`. Nginx kết thúc TLS và chuyển HTTP qua loopback. `ATLAS_TRUST_LOCAL_PROXY=true` chỉ tin forwarding headers từ loopback. Bản sao lưu được phục hồi vào một database riêng để kiểm tra schema và dữ liệu trước khi đưa vào quy trình vận hành.

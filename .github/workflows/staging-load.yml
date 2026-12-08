@@ -1,0 +1,33 @@
+name: Atlas staging load test
+
+on:
+    push:
+        branches: [staging/atlas-load]
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: atlas-staging-load
+
+jobs:
+    k6:
+        if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[run staging load]')
+        runs-on: ubuntu-24.04
+        timeout-minutes: 12
+        env:
+            ATLAS_STAGING_URL: ${{ secrets.ATLAS_QUIZZ_STAGING_URL }}
+            ATLAS_STAGING_CODE: ${{ secrets.ATLAS_QUIZZ_STAGING_CODE }}
+            ATLAS_ALLOW_LOAD: staging
+        steps:
+            - uses: actions/checkout@v7
+            - name: Verify staging HTTPS and database readiness
+              run: curl --fail --silent --show-error --max-time 20 "$ATLAS_STAGING_URL/readyz" | jq -e '.ready == true'
+            - name: Open, save, confirm and finalize 100 concurrent attempts
+              env:
+                  ATLAS_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+              run: |
+                  docker run --rm -v "$PWD/load-tests:/scripts:ro" \
+                      -e ATLAS_STAGING_URL -e ATLAS_STAGING_CODE -e ATLAS_ALLOW_LOAD -e ATLAS_RUN_ID \
+                      grafana/k6:2.4.0 run /scripts/exam.js

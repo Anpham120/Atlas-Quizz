@@ -1,12 +1,30 @@
 use laravel::auth::Authenticate;
 use laravel::http::middleware::PreventRequestForgery;
-use laravel::http::middleware::Throttle;
+use laravel::http::middleware::{CacheHeaders, ConvertEmptyStringsToNull, Throttle, TrimStrings};
 use laravel::prelude::*;
 
-use crate::http::handlers::{admin, home, teacher_sessions};
+use crate::http::handlers::{
+    admin, attempts, connections, drafts, exams, home, imports, questions, results, teacher_sessions,
+};
 
 pub fn routes(route: &mut Router) {
     route.get("/", home::show);
+    route.get("/q/{code}", home::details);
+    route.get("/exam/{id}", attempts::show);
+    route.get("/result/{id}", attempts::result);
+    route.prefix("/api/v1/attempts/{id}").group(|route| {
+        route.get("/", attempts::status);
+        route.get("/questions", attempts::questions);
+        route.put("/answers/{question}", attempts::save);
+        route.post("/answers/{question}/confirm", attempts::confirm);
+        route.post("/heartbeat", attempts::heartbeat);
+        route.post("/submit", attempts::submit);
+        route.get("/result", attempts::result_json);
+        route.get("/review", attempts::review);
+    });
+    route
+        .post("/api/v1/public/exams/{code}/join", attempts::join)
+        .middleware(Throttle::per_minute(300).bucket("exam-join"));
     route.get("/admin/login", teacher_sessions::create);
     route
         .post("/admin/login", teacher_sessions::store)
@@ -15,7 +33,49 @@ pub fn routes(route: &mut Router) {
     route.prefix("/admin").middleware(Authenticate).group(|route| {
         route.get("/", admin::index);
         route.post("/logout", teacher_sessions::destroy);
+        route.get("/questions", questions::index);
+        route.get("/import", imports::create);
+        route.get("/review", drafts::index);
+        route.get("/review/{id}", exams::edit);
+        route.get("/exams", exams::index);
+        route.get("/connect", connections::index);
+        route.get("/exams/{exam}/results", results::dashboard);
+        route.get("/attempts/{id}/review", results::show);
     });
+    route
+        .prefix("/api/v1/admin")
+        .middleware(Authenticate)
+        .middleware(CacheHeaders::new().private().no_store())
+        .group(|route| {
+            route.get("/questions", questions::list);
+            route.post("/connections", connections::store);
+            route.delete("/connections/{id}", connections::destroy);
+            route.get("/question-versions/{version}/options", questions::show);
+            route.get("/exam-versions/{version}/attempts", results::attempts);
+            route.get("/exam-versions/{version}/leaderboard", results::leaderboard);
+            route.get("/attempts/{id}/review", results::review);
+            route.post("/questions", questions::store);
+            route.patch("/questions/{id}", questions::update);
+            route.delete("/questions/{id}", questions::archive);
+            route
+                .post("/import/parse", imports::preview)
+                .without_middleware::<TrimStrings>()
+                .without_middleware::<ConvertEmptyStringsToNull>()
+                .middleware(Throttle::per_minute(60).bucket("import-preview"));
+            route.post("/drafts", drafts::store);
+            route
+                .post("/drafts/{id}/batches", drafts::batch)
+                .middleware(Throttle::per_minute(60).bucket("import-batches"));
+            route.post("/drafts/{id}/questions", drafts::attach);
+            route.post("/drafts/{id}/submit", drafts::submit);
+            route.patch("/drafts/{id}", exams::update);
+            route.post("/drafts/{id}/publish", exams::publish);
+            route.post("/drafts/{id}/reject", exams::reject);
+            route.post("/exam-versions/{id}/fork", exams::fork);
+            route.patch("/drafts/{id}/questions/{item}", exams::update_item);
+            route.delete("/drafts/{id}/questions/{item}", exams::remove_item);
+            route.patch("/exams/{id}/availability", exams::availability);
+        });
     route
         .fallback(async || laravel::abort(404))
         .without_middleware::<PreventRequestForgery>();

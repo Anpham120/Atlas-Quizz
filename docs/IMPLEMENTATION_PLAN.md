@@ -19,3 +19,40 @@
 - [x] Kiểm tra build, test PostgreSQL và smoke test trình duyệt trên ứng dụng đang chạy.
 
 Phase 2–7 theo thứ tự trong Master Prompt. Test tải, staging và backup/restore là các cổng trước production theo roadmap.
+
+## Phase 2 — Ngân hàng câu hỏi và nhập TXT
+
+- [x] Tạo, sửa theo phiên bản, tìm kiếm, phân trang và lưu trữ câu hỏi.
+- [x] Phân tích TXT, preview Markdown/math, báo lỗi theo dòng, nhập theo lô và hàng chờ duyệt.
+- [x] Kiểm thử fixture, retry, xung đột, rollback lô và giao diện Chromium.
+
+## Phase 3 — Xuất bản
+
+- [x] Cài đặt đề, biên tập khi duyệt, từ chối và xuất bản trong giao dịch.
+- [x] Short link ổn định, QR, danh sách và trang chi tiết công khai.
+- [x] Join idempotent, mật khẩu tùy chọn, khóa phiên bằng cookie và test PostgreSQL.
+
+## Phase 4 — Làm bài
+
+- [x] Lưu theo revision, đồng bộ lại khi kết nối trở lại và khóa đáp án đã xác nhận.
+- [x] Hết giờ do PostgreSQL quyết định, tác vụ định kỳ và nộp idempotent.
+- [x] Kiểm thử HTTP, PostgreSQL và Chromium cho hai chế độ phản hồi.
+
+## Phase 5 — Kết quả
+
+- [x] Xem từng câu, lọc kết quả, bảng xếp hạng cùng phiên bản.
+- [x] Giám sát Teacher với heartbeat/polling và trạng thái kết nối.
+- [x] Kiểm thử bảo mật phạm vi truy cập, dữ liệu và giao diện.
+
+## Phase 6 — Vận hành
+
+- [x] Kiểm tra staging cục bộ Linux sau Nginx/TLS và phục hồi backup PostgreSQL vào database riêng.
+- [x] Chạy regression PostgreSQL, bổ sung endpoint metrics cục bộ và kịch bản k6.
+- [ ] Chạy workload 100 người từ máy phát tải độc lập trên HTTPS staging được phép. Ghi kết quả độ trễ, lỗi, tính toàn vẹn và các bài đo riêng.
+- [ ] Xác minh quy trình deploy, rollback và giữ bản sao lưu ngoài VPS trên môi trường đích.
+
+## Phase 7 — Atlas Connect
+
+- [x] Adapter Streamable HTTP loopback với credential theo kết nối, phạm vi quyền và thu hồi.
+- [x] Luồng tạo nháp, kiểm tra, nhập lô và gửi duyệt bằng Python MCP SDK chính thức trên loopback.
+- [ ] Tích hợp issuer OAuth 2.1, kiểm tra client trên HTTPS staging và chạy tải hỗn hợp cùng lượt thi.

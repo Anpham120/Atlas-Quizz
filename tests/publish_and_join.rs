@@ -1,0 +1,160 @@
+use app::{
+    actions::{drafts, identity},
+    imports,
+    models::Teacher,
+};
+use laravel::db;
+use laravel::testing::prelude::*;
+
+#[laravel::test]
+async fn only_published_versions_are_public_and_join_cookies_are_bound(app: Application) -> laravel::Result<()> {
+    identity::bootstrap("teacher", "fixture-publication-password".into()).await?;
+    let teacher = Teacher::account().await?.unwrap();
+    let draft = drafts::create("Đề thử xuất bản", drafts::Source::Txt).await?;
+    let questions = imports::parse("Câu 1: Bốn?\nA. Một\n*B. Bốn\nC. Ba\nD. Hai")
+        .questions
+        .into_iter()
+        .map(|question| question.question)
+        .collect();
+    drafts::add_batch(draft, "publish-test", questions).await?;
+    drafts::submit(draft).await?;
+    let publish = format!("/api/v1/admin/drafts/{draft}/publish");
+    app.post(&publish)
+        .header("Accept", "application/json")
+        .await
+        .assert_unauthorized();
+    app.post(&publish).acting_as(&teacher).await.assert_unprocessable();
+    app.get("/").await.assert_dont_see("Đề thử xuất bản");
+
+    app.patch(format!("/api/v1/admin/drafts/{draft}"))
+        .acting_as(&teacher)
+        .json(json!({
+            "title": "Đề mở có mật khẩu", "duration_minutes": 2, "feedback_mode": "after_submit",
+            "password_action": "set", "password": "fixture-exam-password"
+        }))
+        .await
+        .assert_ok();
+
+    let approved = app.post(&publish).acting_as(&teacher).await;
+    approved.assert_ok();
+    let code = approved.json()["code"].as_str().unwrap().to_owned();
+    assert!(code.len() == 8 && code.bytes().all(|byte| byte.is_ascii_alphanumeric()));
+    let detail = format!("/q/{code}");
+    app.get("/").await.assert_see("Đề mở có mật khẩu");
+    let public = app.get(&detail).await;
+    public
+        .assert_ok()
+        .assert_inertia()
+        .component("Exam/Details")
+        .equals("exam.requires_password", true);
+    public.assert_dont_see("$argon2id$");
+    public.assert_dont_see("fixture-exam-password");
+    let path = format!("/api/v1/public/exams/{code}/join");
+    let nonce = "1b".repeat(32);
+    let second_nonce = "2c".repeat(32);
+    app.post(&path)
+        .header("Idempotency-Key", &nonce)
+        .json(json!({"participant_name":"   ","password":"fixture-exam-password"}))
+        .await
+        .assert_unprocessable();
+    app.post(&path)
+        .header("Idempotency-Key", &nonce)
+        .json(json!({"participant_name":"Người thi","password":"wrong"}))
+        .await
+        .assert_unprocessable();
+
+    let input = json!({"participant_name":"Người thi","password":"fixture-exam-password"});
+    let joined = app.post(&path).header("Idempotency-Key", &nonce).json(&input).await;
+    joined.assert_ok();
+    let id = joined.json()["id"].as_i64().unwrap();
+    assert_eq!(
+        joined.json()["expires_at"].as_i64().unwrap() - joined.json()["started_at"].as_i64().unwrap(),
+        120_000
+    );
+    assert!(joined.headers().get_all("set-cookie").iter().any(|value| {
+        let value = value.to_str().unwrap().to_ascii_lowercase();
+        value.starts_with(&format!("atlas_attempt_{id}=")) && value.contains("httponly") && value.contains("secure")
+    }));
+    let replay = app.post(&path).header("Idempotency-Key", &nonce).json(&input).await;
+    replay.assert_ok();
+    assert_eq!(replay.json()["id"], id);
+    app.post(&path)
+        .header("Idempotency-Key", &nonce)
+        .json(json!({"participant_name":"Tên khác","password":"fixture-exam-password"}))
+        .await
+        .assert_status(409);
+    let second = app
+        .post(&path)
+        .header("Idempotency-Key", &second_nonce)
+        .json(&input)
+        .await;
+    second.assert_ok();
+    let second_id = second.json()["id"].as_i64().unwrap();
+    assert_ne!(second_id, id);
+    app.get(format!("/exam/{id}"))
+        .with_cookies_from(&joined)
+        .await
+        .assert_ok();
+    app.get(format!("/exam/{id}"))
+        .with_cookies_from(&second)
+        .await
+        .assert_not_found();
+
+    let version = app::actions::exams::version(draft).await?;
+    app.patch(format!("/api/v1/admin/exams/{}/availability", version.exam_id))
+        .acting_as(&teacher)
+        .json(json!({"is_open": false}))
+        .await
+        .assert_ok();
+    app.get("/").await.assert_dont_see("Đề mở có mật khẩu");
+    app.get(&detail).await.assert_inertia().equals("exam.is_open", false);
+    app.post(&path)
+        .header("Idempotency-Key", "3d".repeat(32))
+        .json(&input)
+        .await
+        .assert_status(409);
+    app.get(format!("/exam/{id}"))
+        .with_cookies_from(&joined)
+        .await
+        .assert_ok();
+
+    let fork = app
+        .post(format!("/api/v1/admin/exam-versions/{draft}/fork"))
+        .acting_as(&teacher)
+        .await;
+    fork.assert_ok();
+    let next = fork.json()["id"].as_i64().unwrap();
+    app.patch(format!("/api/v1/admin/drafts/{next}"))
+        .acting_as(&teacher)
+        .json(json!({
+            "title": "Đề phiên bản mới", "duration_minutes": 0, "feedback_mode": "after_submit",
+            "password_action": "clear"
+        }))
+        .await
+        .assert_ok();
+    drafts::submit(next).await?;
+    let republished = app
+        .post(format!("/api/v1/admin/drafts/{next}/publish"))
+        .acting_as(&teacher)
+        .await;
+    republished.assert_ok().assert_json(json!({"code": code}));
+    app.get(&detail)
+        .await
+        .assert_inertia()
+        .equals("exam.title", "Đề phiên bản mới")
+        .equals("exam.requires_password", false);
+    let unlimited = app
+        .post(&path)
+        .header("Idempotency-Key", "5d".repeat(32))
+        .json(json!({"participant_name":"Người thi không giới hạn"}))
+        .await;
+    unlimited.assert_ok();
+    assert!(unlimited.json()["expires_at"].is_null());
+    assert_eq!(
+        db::query!("SELECT exam_version_id FROM exam_attempts WHERE id = {id}")
+            .scalar::<i64>()
+            .await?,
+        Some(draft)
+    );
+    Ok(())
+}

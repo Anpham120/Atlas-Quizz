@@ -10,7 +10,8 @@ permissions:
 
 jobs:
     rust:
-        runs-on: ubuntu-latest
+        runs-on: ubuntu-24.04
+        needs: frontend
         services:
             postgres:
                 image: postgres:17.12
@@ -37,6 +38,61 @@ jobs:
             - run: cargo fmt --check
             - run: cargo clippy --locked --all-targets -- -D warnings
             - run: cargo test --locked
+            - run: cargo build --release --locked
+            - uses: actions/download-artifact@v4
+              with:
+                  name: frontend-build
+                  path: public/build
+            - name: Run Chromium and MCP smoke tests
+              env:
+                  DATABASE_URL: postgres://atlas:ci-test-only@127.0.0.1:5432/atlas_quizz_test
+                  DB_CONNECTION: postgres
+                  APP_ENV: local
+                  APP_URL: http://127.0.0.1:8000
+                  SERVER_HOST: 127.0.0.1
+                  SERVER_PORT: '8000'
+                  ATLAS_LOCAL_MCP: 'true'
+              run: |
+                  python3 -m venv .venv-ci
+                  source .venv-ci/bin/activate
+                  python -m pip install 'playwright==1.49.1' 'mcp==1.26.0' 'pexpect==4.9.0'
+                  python -m playwright install --with-deps chromium
+                  export APP_KEY="base64:$(openssl rand -base64 32)"
+                  export ATLAS_BROWSER_TEST_URL="$APP_URL" ATLAS_BROWSER_TEST_USER=ci-teacher
+                  export ATLAS_BROWSER_TEST_PASSWORD="$(openssl rand -hex 24)"
+                  export ATLAS_MCP_TEST_URL="$ATLAS_BROWSER_TEST_URL" ATLAS_MCP_TEST_USER="$ATLAS_BROWSER_TEST_USER"
+                  export ATLAS_MCP_TEST_PASSWORD="$ATLAS_BROWSER_TEST_PASSWORD"
+                  target/release/atlas-quizz migrate
+                  python - <<'PY'
+                  import os
+                  import pexpect
+
+                  with pexpect.spawn("target/release/atlas-quizz", ["atlas:teacher"], encoding="utf-8") as cli:
+                      for prompt, key in [
+                          ("Tên đăng nhập", "ATLAS_BROWSER_TEST_USER"),
+                          ("Mật khẩu", "ATLAS_BROWSER_TEST_PASSWORD"),
+                          ("Nhập lại mật khẩu", "ATLAS_BROWSER_TEST_PASSWORD"),
+                      ]:
+                          cli.expect(prompt)
+                          cli.sendline(os.environ[key])
+                      cli.expect("Đã tạo tài khoản giáo viên")
+                      cli.expect(pexpect.EOF)
+                      cli.close()
+                      assert cli.exitstatus == 0
+                  PY
+                  target/release/atlas-quizz >"$RUNNER_TEMP/atlas-quizz.log" 2>&1 &
+                  atlas_pid=$!
+                  trap 'kill "$atlas_pid" 2>/dev/null || true' EXIT
+                  curl --fail --silent --show-error --retry 20 --retry-all-errors --retry-delay 1 "$APP_URL/readyz"
+                  python tests/browser_smoke.py
+                  python tests/mcp_smoke.py
+            - name: Package Linux release
+              run: tar -czf "$RUNNER_TEMP/atlas-quizz-linux.tar.gz" -C target/release atlas-quizz -C "$GITHUB_WORKSPACE" resources/views public/build public/atlas.svg public/fonts
+            - uses: actions/upload-artifact@v4
+              with:
+                  name: atlas-quizz-linux
+                  path: ${{ runner.temp }}/atlas-quizz-linux.tar.gz
+                  if-no-files-found: error
 
     frontend:
         runs-on: ubuntu-latest
@@ -51,3 +107,8 @@ jobs:
             - run: npm run check
             - run: npm run build
             - run: npm audit --audit-level=high
+            - uses: actions/upload-artifact@v4
+              with:
+                  name: frontend-build
+                  path: public/build
+                  if-no-files-found: error

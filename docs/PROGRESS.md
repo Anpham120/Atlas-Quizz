@@ -44,4 +44,49 @@ Gỡ demo WebGPU, route/API mẫu, seed user và worker mẫu từ skeleton vừ
 - cargo fmt --check và cargo clippy --locked --all-targets -- -D warnings đều pass. cargo test --locked pass 7 test với PostgreSQL 17.12. Cargo build chạy thành công ở cả dev và release. Release build nguội trên VPS giới hạn hai job mất 9 phút 23 giây.
 - npm run dev phục vụ HTML Inertia và Vite client với SSR tắt. Smoke từ thư mục deploy riêng xác minh binary release Linux phục vụ /healthz, /readyz, HTML đăng nhập, cookie Secure/HttpOnly/SameSite=Lax và đúng nội dung asset fingerprinted khi Node không nằm trong PATH. Probe production cần Host khớp APP_URL, probe dùng địa chỉ loopback làm Host nhận 400 theo kiểm tra hosts của framework.
 - Chromium chạy lại thành công bằng role PostgreSQL runtime có quyền tối thiểu. Truy vấn quyền báo role không thể CREATE trong public hoặc TRUNCATE admin_accounts.
-- Các lệnh của CI cơ bản đã chạy local. Repo chưa có remote nên chưa có lượt chạy hosted GitHub Actions. Không còn blocker cho Phase 0 và Phase 1. Thử tải, khôi phục backup, TLS qua reverse proxy và kiểm thử MCP với client ngoài theo các phase tương ứng.
+- Baseline `bb00192` đã qua [GitHub Actions](https://github.com/Anpham120/Atlas-Quizz/actions/runs/48087778356). Thử tải, khôi phục backup, TLS qua reverse proxy và kiểm thử MCP với client ngoài theo các phase tương ứng.
+
+## Phase 2 — Đạt cổng nghiệm thu
+
+- Ngân hàng câu hỏi có tìm kiếm cursor, tạo/bổ sung phiên bản đã seal, xem trước, lưu trữ và tái sử dụng câu trong đề. Parser TXT báo dòng, trường và lý do, giữ dấu dòng gốc với BOM/CRLF, Markdown, code fence và công thức. Nhập theo lô có receipt idempotent, giới hạn cấu hình và hàng chờ duyệt PostgreSQL.
+- Thêm src/imports/, src/actions/{questions,drafts}.rs, src/config/imports.rs, handler quản trị, các trang Admin/{Questions,Import,Review}.tsx, Editor CodeMirror tải theo nhu cầu, Markdown và test trong tests/{import_txt,question_import}.rs. Giữ CRLF/BOM cho fixture bằng .gitattributes.
+- cargo fmt, cargo clippy --locked --all-targets -- -D warnings và cargo test --locked đã chạy. Test PostgreSQL nhập 101 câu qua ba lô, kiểm tra replay, khóa trùng sai payload, rollback khi ghi lỗi, bảo toàn version và quyền Teacher. npm typecheck, lint, build đều chạy thành công, audit 0 lỗ hổng sau khi hợp nhất dependency KaTeX. Chromium đã chạy luồng nhập, gửi duyệt và sửa câu trên 360 px, kiểm tra bố cục editor và preview trên 1440 px.
+- Khởi động theo README, đăng nhập Teacher, dùng các mục Ngân hàng câu hỏi, Nhập TXT và Chờ duyệt. Chỉnh giới hạn trong biến ATLAS_IMPORT_* nếu cần. Phase 3 phụ trách biên tập bản chờ duyệt và xuất bản.
+
+## Phase 3 — Đạt cổng nghiệm thu
+
+- Trang quản trị đề và phiên bản có cấu hình thời gian, phản hồi, mật khẩu, quản lý câu hỏi trong phiên bản và duyệt hoặc từ chối. Publish cập nhật trạng thái, short code và con trỏ trong cùng giao dịch. Trang chủ chỉ liệt kê đề mở; trang chi tiết vẫn truy cập khi đã đóng.
+- Join nhận nonce 32 byte ở Idempotency-Key. Chữ ký HMAC phân miền theo mục đích, SHA-256 của credential lưu trong lượt thi, cookie HttpOnly theo ID. Receipt giữ hash nonce và payload, cho phép replay cùng request. APP_KEY cần giữ ổn định với các lượt đang hoạt động.
+- File chính gồm src/actions/{exams,attempts,identity}.rs, src/http/handlers/{exams,attempts,home}.rs, src/routes/{web,health}.rs, migration create_join_receipts, pages/Admin/{Exams,ExamVersion,Review}.tsx, pages/Exam/{Details,Attempt}.tsx, Home.tsx và tests/publish_and_join.rs.
+- PostgreSQL test qua chặn xuất bản thiếu giải thích, mật khẩu sai, giới hạn thời gian, cookie khác, đóng đề, replay và giữ short link qua phiên bản mới. Chromium xác nhận hộp thoại QR, danh sách công khai, join, refresh giữ phiên và quyền truy cập sau khi đóng. cargo clippy, typecheck, lint và build pass. Kiểm tra này chạy trên database smoke riêng.
+
+## Phase 4 — Đạt cổng nghiệm thu
+
+- Luồng làm bài có tải câu theo trang, đáp án radio, đồng hồ dựa trên deadline máy chủ, đánh dấu xem lại, autosave coalesce theo revision và IndexedDB dành cho dữ liệu chưa đồng bộ. Server khóa hàng attempt trước ghi, xác nhận hoặc nộp. Tick Laravel mỗi 5 giây chốt lô timeout với SKIP LOCKED. Các endpoint kiểm tra hạn ngay khi đọc hoặc ghi.
+- Quản lý đáp án trong src/actions/{answers,attempts,results}.rs, handler attempts, app ticks, trang Exam/{Attempt,Result}.tsx và resources/js/features/exams/. Test trong tests/{exam_engine,schema_races}.rs.
+- PostgreSQL xác nhận replay, revision cũ, hai chế độ phản hồi, điểm, tranh chấp ghi/nộp, deadline và cookie. Chromium xác nhận lưu ngoại tuyến, kết nối lại, refresh, phản hồi tức thì, khóa lựa chọn và nộp ra kết quả. Typecheck, Vite build, Clippy và cargo test pass.
+
+## Phase 5 — Đạt cổng nghiệm thu
+
+- Kết quả riêng tư có bộ lọc Tất cả, Đúng, Sai và Chưa trả lời. Teacher theo dõi theo phiên bản đề, xem số câu đã lưu, trạng thái, bảng xếp hạng và bài đã chốt. Polling giám sát 7 giây khi trang hiện, dừng gửi request khi ẩn tab. Sau 75 giây không cập nhật, UI hiển thị có thể mất kết nối.
+- Thêm trang Admin/Results.tsx, mở rộng Exam/Result.tsx, src/actions/results.rs, handler results và test tests/results.rs. PostgreSQL test đã kiểm tra đồng hạng, phiên bản độc lập, trạng thái mất kết nối và truy cập kết quả của người khác. Chromium xác nhận bảng giám sát, xếp hạng, bộ lọc và không cuộn ngang trang ở 360 px.
+
+## Phase 6 — Kiểm chứng vận hành cục bộ
+
+- Thêm `infrastructure/nginx/atlas-quizz.conf`, cấu hình `ATLAS_TRUST_LOCAL_PROXY` và `ATLAS_LOCAL_METRICS`, middleware thống kê trong `src/telemetry.rs` và kịch bản `load-tests/exam.js`. Kịch bản kiểm tra join replay, save, confirm, submit hoặc hết giờ, điểm và số lượt chốt. `k6 inspect` nạp được cấu hình 100 người. Smoke k6 một người qua HTTPS cục bộ bằng binary release đạt 14/14 assertion, chốt một lượt, 0/9 lỗi HTTP, p50 14,58 ms, p95 40,30 ms và p99 47,55 ms.
+- `pg_dump -Fc` trên database fixture tạo bản sao 71.305 byte với quyền `0600`. `pg_restore` vào database mới thành công. Đối chiếu số hàng giữa nguồn và bản phục hồi cho questions, exam_versions, question_options, exam_attempts, attempt_answers, join_receipts và view kết quả đều khớp với lần chạy.
+- Smoke cục bộ dùng binary Linux từ thư mục deploy riêng, Nginx HTTPS với chứng chỉ thử được curl xác thực và PostgreSQL đã phục hồi. Kiểm tra readiness, session có Secure/HttpOnly/SameSite=Lax và metrics lượt thi. Role runtime thiếu quyền CREATE trong schema và TRUNCATE bảng lượt thi. Binary phục vụ ứng dụng với Node ngoài PATH.
+- Smoke k6 hết giờ một người dùng đề một phút đã trả kết quả `expired` và giữ điểm khi thử lại nộp. Đạt 15/15 assertion, 0/10 lỗi HTTP và chốt một lượt sau 66 giây.
+- Cổng nghiệm thu còn bài tải 100 người từ một máy độc lập đến staging HTTPS, các phép đo lạnh/ấm, mật khẩu, nhập lô, đỉnh nộp, timeout, hồi kết nối và rollout/rollback trên hạ tầng đích. Chưa có số liệu p50/p95/p99 dưới tải 100 người hoặc kiểm chứng retention bản sao ngoài VPS. README có lệnh staging và cách chạy tải.
+
+## Phase 7 — Atlas Connect thử nghiệm cục bộ
+
+- Thêm adapter rmcp 3.12.1 trong `src/integrations/mcp/`, dịch vụ credential `src/actions/connections.rs`, migration `create_mcp_credentials`, handler quản trị, trang `Admin/Connect.tsx` và `tests/mcp_smoke.py`. Bảy tool phục vụ schema, parser, draft, batch, kiểm tra và hàng chờ duyệt. Credential có phạm vi, ngày hết hạn, quota và thu hồi. Tool dùng chung parser và dịch vụ draft với web.
+- Smoke bằng Python MCP SDK chính thức 1.26.0 xác minh discovery, schema, parse TXT, tạo draft, replay lô, gửi duyệt, quyền chỉ đọc, cách ly connection và thu hồi. Môi trường đã kiểm thử dùng loopback và database fixture. Cổng còn lại cần issuer OAuth 2.1 được kiểm chứng, HTTPS staging, client từ xa và tải hỗn hợp giữa người thi với import. Cách bật chế độ thử và chạy smoke nằm trong README.
+
+## Kiểm tra tổng hợp
+
+- `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` và `cargo test --locked` chạy thành công. Bộ test có 17 test Rust, trong đó 14 test dùng PostgreSQL 17.12 thật và 3 test dùng fixture/parser.
+- `npm ci`, `npm run types:check`, `npm run check` và `npm run build` chạy thành công. `npm audit --audit-level=low` báo 0 mục. `.env` và `.env.testing` bị bỏ qua bởi Git. Master Prompt giữ nguyên checksum đã ghi ở Phase 1.
+- Cargo Audit 0.23.0 kiểm tra 431 crate trong `Cargo.lock` với RustSec advisory DB mới tải và báo 0 mục sau khi tắt feature `chrono` dư của rmcp. Lần chạy cuối bỏ kiểm tra yanked vì crates.io index của Cargo Audit không cập nhật được. Cảnh báo bảo trì ban đầu nằm ở [RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543).
+- `tests/browser_smoke.py` chạy thành công trên Chromium qua Playwright, từ nhập TXT, công bố QR, thử truy cập ngoài phiên, đồng bộ ngoại tuyến, chấm điểm đến màn hình kết quả và xếp hạng. Workflow CI khai báo build release, smoke Chromium/MCP và đóng gói artifact. Hosted GitHub Actions đã xác nhận baseline, workflow mới đang chờ lần chạy đầu trên GitHub.

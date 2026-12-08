@@ -22,14 +22,7 @@ pub async fn bootstrap(username: &str, password: String) -> laravel::Result<bool
         ));
     }
 
-    let hash = tokio::task::spawn_blocking(move || {
-        Argon2::default()
-            .hash_password(password.as_bytes(), &SaltString::generate(&mut OsRng))
-            .map(|hash| hash.to_string())
-    })
-    .await
-    .map_err(|_| laravel::abort_with(500, "Không thể tạo thông tin xác thực"))?
-    .map_err(|_| laravel::abort_with(500, "Không thể tạo thông tin xác thực"))?;
+    let hash = hash_password(password).await?;
 
     let inserted = db::query!(
         "INSERT INTO admin_accounts (id, username, password_hash)
@@ -45,12 +38,26 @@ pub async fn verify(username: &str, password: Password) -> laravel::Result<Optio
         return Ok(None);
     };
 
-    let hash = teacher.password_hash.clone();
-    let permit = PASSWORD_WORKERS
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| laravel::abort_with(503, "Vui lòng thử lại sau"))?;
-    let valid = tokio::task::spawn_blocking(move || {
+    let valid = verify_password(password, teacher.password_hash.as_str().to_owned()).await?;
+    Ok((valid && teacher.username == username.trim()).then_some(teacher))
+}
+
+pub(super) async fn hash_password(password: String) -> laravel::Result<String> {
+    let permit = password_slot()?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        Argon2::default()
+            .hash_password(password.as_bytes(), &SaltString::generate(&mut OsRng))
+            .map(|hash| hash.to_string())
+    })
+    .await
+    .map_err(|_| laravel::abort_with(500, "Không thể tạo thông tin xác thực"))?
+    .map_err(|_| laravel::abort_with(500, "Không thể tạo thông tin xác thực"))
+}
+
+pub(super) async fn verify_password(password: Password, hash: String) -> laravel::Result<bool> {
+    let permit = password_slot()?;
+    tokio::task::spawn_blocking(move || {
         let _permit = permit;
         PasswordHash::new(hash.as_str()).is_ok_and(|hash| {
             hash.algorithm == Algorithm::Argon2id.ident()
@@ -60,7 +67,12 @@ pub async fn verify(username: &str, password: Password) -> laravel::Result<Optio
         })
     })
     .await
-    .map_err(|_| laravel::abort_with(500, "Không thể xác minh thông tin xác thực"))?;
+    .map_err(|_| laravel::abort_with(500, "Không thể xác minh thông tin xác thực"))
+}
 
-    Ok((valid && teacher.username == username.trim()).then_some(teacher))
+fn password_slot() -> laravel::Result<tokio::sync::OwnedSemaphorePermit> {
+    PASSWORD_WORKERS
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| laravel::abort_with(503, "Vui lòng thử lại sau"))
 }

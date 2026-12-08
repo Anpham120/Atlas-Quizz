@@ -1,5 +1,5 @@
 use laravel::foundation::ApplicationBuilder;
-use laravel::{Application, inertia};
+use laravel::{Application, inertia, time::ToSpan};
 
 use crate::http::middleware::HandleInertiaRequests;
 use crate::models::Teachers;
@@ -32,7 +32,19 @@ pub fn configure() -> ApplicationBuilder {
                 .routes(routes::health::routes)
                 .health("/healthz");
         })
-        .with_middleware(|middleware, _| {
+        .with_ticks(|ticks, _| {
+            ticks
+                .every(5.seconds(), crate::actions::answers::expire_due)
+                .name("atlas-expire-attempts")
+                .when(|host| host.is_server());
+        })
+        .with_middleware(|middleware, config| {
+            if config.section::<crate::config::atlas::Atlas>().local_metrics {
+                middleware.append(crate::telemetry::observe);
+            }
+            if config.section::<crate::config::atlas::Atlas>().trust_local_proxy {
+                middleware.trust_proxies(["127.0.0.1/32", "::1/128"]);
+            }
             middleware.web(|web| {
                 web.append(inertia::middleware(HandleInertiaRequests));
             });
