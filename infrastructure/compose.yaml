@@ -1,0 +1,19 @@
+services:
+    postgres:
+        image: postgres:17.12
+        environment:
+            POSTGRES_USER: atlas
+            POSTGRES_DB: atlas_quizz
+            POSTGRES_PASSWORD: ${ATLAS_DB_PASSWORD:?Set ATLAS_DB_PASSWORD}
+        ports:
+            - '127.0.0.1:55432:5432'
+        volumes:
+            - atlas_postgres:/var/lib/postgresql/data
+        healthcheck:
+            test: ['CMD', 'pg_isready', '-U', 'atlas', '-d', 'atlas_quizz']
+            interval: 2s
+            timeout: 3s
+            retries: 15
+
+volumes:
+    atlas_postgres:

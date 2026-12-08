@@ -1,0 +1,33 @@
+@import 'tailwindcss';
+
+@theme {
+    --font-sans: 'Be Vietnam Pro', system-ui, sans-serif;
+    --color-atlas-bg: #fff6eb;
+    --color-atlas-ink: #202020;
+    --color-atlas-primary: #49c9bd;
+    --color-atlas-primary-hover: #6ad6cb;
+    --color-atlas-secondary: #a88bea;
+    --color-atlas-accent: #ffe675;
+    --color-atlas-coral: #ff7478;
+    --color-atlas-error: #991b1b;
+    --shadow-atlas: 3px 3px 0 #202020;
+}
+
+@layer base {
+    body {
+        @apply bg-atlas-bg text-atlas-ink;
+    }
+
+    :focus-visible {
+        outline: 2px solid var(--color-atlas-ink);
+        outline-offset: 3px;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        *,
+        *::before,
+        *::after {
+            transition-duration: 0s !important;
+        }
+    }
+}

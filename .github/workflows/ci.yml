@@ -1,0 +1,53 @@
+name: CI
+
+on:
+    push:
+        branches: [main]
+    pull_request:
+
+permissions:
+    contents: read
+
+jobs:
+    rust:
+        runs-on: ubuntu-latest
+        services:
+            postgres:
+                image: postgres:17.12
+                env:
+                    POSTGRES_USER: atlas
+                    POSTGRES_PASSWORD: ci-test-only
+                    POSTGRES_DB: atlas_quizz_test
+                ports:
+                    - 5432:5432
+                options: >-
+                    --health-cmd "pg_isready -U atlas -d atlas_quizz_test"
+                    --health-interval 5s --health-timeout 3s --health-retries 12
+        env:
+            ATLAS_TEST_DATABASE_URL: postgres://atlas:ci-test-only@127.0.0.1:5432/atlas_quizz_test
+            CARGO_INCREMENTAL: '0'
+            CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
+        steps:
+            - uses: actions/checkout@v7
+            - uses: dtolnay/rust-toolchain@stable
+              with:
+                  toolchain: 1.99.0
+                  components: rustfmt, clippy
+            - uses: Swatinem/rust-cache@v2
+            - run: cargo fmt --check
+            - run: cargo clippy --locked --all-targets -- -D warnings
+            - run: cargo test --locked
+
+    frontend:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v7
+            - uses: actions/setup-node@v7
+              with:
+                  node-version: 24.23.0
+                  cache: npm
+            - run: npm ci
+            - run: npm run types:check
+            - run: npm run check
+            - run: npm run build
+            - run: npm audit --audit-level=high
