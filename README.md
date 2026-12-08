@@ -76,7 +76,7 @@ k6 run load-tests/exam.js
 
 Mặc định script mở 100 lượt. Đặt `ATLAS_SPIKE=yes` để bỏ thời gian suy nghĩ, hoặc cấp `ATLAS_EXAM_PASSWORD` qua môi trường cho bài đo đề có mật khẩu. Để đo hết giờ, xuất bản một fixture có thời hạn một phút và chạy với `ATLAS_EXPECT_TIMEOUT=yes`. Ghi lại cấu hình VPS, vị trí máy tải, fixture, số lượt chốt, tỷ lệ lỗi và p50/p95/p99 của từng lần chạy. Kết quả trên VPS nằm trong [báo cáo tiến độ](docs/PROGRESS.md).
 
-[Workflow kiểm thử tải](.github/workflows/staging-load.yml) chạy k6 trên runner GitHub-hosted, tách khỏi VPS. Workflow đọc URL và short code từ `ATLAS_QUIZZ_STAGING_URL` và `ATLAS_QUIZZ_STAGING_CODE` trong GitHub Actions Secrets. Trên nhánh `staging/atlas-load`, push có `[run staging load]` trong commit message sẽ chạy bài tải. Kịch bản dùng ID của lần chạy để đối chiếu lượt thi trong PostgreSQL.
+[Workflow kiểm thử tải](.github/workflows/staging-load.yml) chạy k6 trên runner GitHub-hosted, tách khỏi VPS. Workflow đọc URL và short code từ `ATLAS_QUIZZ_STAGING_URL` và `ATLAS_QUIZZ_STAGING_CODE` trong GitHub Actions Secrets. Trên nhánh `staging/atlas-load`, push có `[run staging load]` trong commit message sẽ chạy bài tải. Kịch bản dùng ID của lần chạy để đối chiếu lượt thi trong PostgreSQL và báo độ trễ riêng cho join, tải câu, lưu, xác nhận và nộp bài.
 
 ## Atlas Connect cục bộ
 

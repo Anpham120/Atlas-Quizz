@@ -60,37 +60,50 @@ struct LockedAttempt {
     expired: bool,
 }
 
+#[derive(db::FromRow)]
+struct QuestionPage {
+    version_id: i64,
+    instant: bool,
+    total: i64,
+}
+
 pub async fn list(id: i64, token: &str, after: Option<i32>) -> laravel::Result<QuestionChunk> {
-    let status = super::attempts::authorized_status(id, token).await?;
-    if status.status != "in_progress" {
-        return Err(abort_with(409, "Lượt thi đã kết thúc."));
-    }
-    let token = digest_token(token);
-    let total = db::query!(
-        "SELECT count(*) FROM exam_questions q JOIN exam_attempts a ON q.exam_version_id = a.exam_version_id
-         WHERE a.id = {id} AND a.token_hash = {token}"
+    let token_hash = digest_token(token);
+    let page: Option<QuestionPage> = db::query!(
+        "SELECT a.exam_version_id AS version_id, v.feedback_mode = 'instant' AS instant,
+                (SELECT count(*) FROM exam_questions q WHERE q.exam_version_id = a.exam_version_id) AS total
+         FROM exam_attempts a JOIN exam_versions v ON v.id = a.exam_version_id
+         WHERE a.id = {id} AND a.token_hash = {token_hash} AND a.status = 'in_progress'
+           AND (a.expires_at IS NULL OR a.expires_at > statement_timestamp())"
     )
-    .scalar::<i64>()
-    .await?
-    .unwrap_or_default();
+    .select_one_as()
+    .await?;
+    let Some(QuestionPage {
+        version_id,
+        instant,
+        total,
+    }) = page
+    else {
+        super::attempts::authorized_status(id, token).await?;
+        return Err(abort_with(409, "Lượt thi đã kết thúc."));
+    };
     let mut entries: Vec<ExamItem> = db::query!(
         "SELECT eq.id, eq.position, q.content, choices.options, aa.selected_option_id,
                 COALESCE(aa.revision, 0) AS revision, aa.confirmed_at IS NOT NULL AS confirmed,
-                CASE WHEN aa.confirmed_at IS NOT NULL AND v.feedback_mode = 'instant' THEN
+                CASE WHEN aa.confirmed_at IS NOT NULL AND {instant} THEN
                     (SELECT jsonb_build_object('is_correct', c.id = aa.selected_option_id,
                          'correct_option_id', c.id, 'explanation', q.explanation)
                      FROM question_options c WHERE c.question_version_id = q.id AND c.is_correct)
                 END AS feedback
-         FROM exam_attempts a JOIN exam_versions v ON v.id = a.exam_version_id
-         JOIN exam_questions eq ON eq.exam_version_id = a.exam_version_id
+         FROM exam_questions eq
          JOIN question_versions q ON q.id = eq.question_version_id
          CROSS JOIN LATERAL (
              SELECT jsonb_agg(jsonb_build_object('id', o.id, 'position', o.position, 'content', o.content)
                               ORDER BY o.position) AS options
              FROM question_options o WHERE o.question_version_id = q.id
          ) choices
-         LEFT JOIN attempt_answers aa ON aa.attempt_id = a.id AND aa.exam_question_id = eq.id
-         WHERE a.id = {id} AND a.token_hash = {token} AND eq.position > COALESCE({after}::int, 0)
+         LEFT JOIN attempt_answers aa ON aa.attempt_id = {id} AND aa.exam_question_id = eq.id
+         WHERE eq.exam_version_id = {version_id} AND eq.position > COALESCE({after}::int, 0)
          ORDER BY eq.position LIMIT 31"
     )
     .select_as()

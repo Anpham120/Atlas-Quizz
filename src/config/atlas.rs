@@ -8,4 +8,6 @@ pub struct Atlas {
     pub local_metrics: bool,
     #[env("ATLAS_LOCAL_MCP", default = false)]
     pub local_mcp: bool,
+    #[env("ATLAS_JOIN_LOCAL_QUOTA", default = false)]
+    pub join_local_quota: bool,
 }

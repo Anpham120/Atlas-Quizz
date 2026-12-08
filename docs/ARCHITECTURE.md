@@ -30,9 +30,11 @@ Import TXT và Atlas Connect ghi cùng dịch vụ draft. Mỗi lô khóa hàng 
 
 Join lưu receipt theo đề và hash nonce. APP_KEY ký credential lượt làm bằng HMAC phân miền. PostgreSQL lưu SHA-256 của credential, trình duyệt giữ credential trong cookie HttpOnly theo lượt làm. Giữ APP_KEY trong quá trình triển khai lại để người thi có thể mở lại phiên và replay join. Mỗi route lượt làm kiểm tra credential và dùng phép chiếu dữ liệu riêng cho câu hỏi, xác nhận đáp án hoặc kết quả cuối.
 
-Giới hạn vào đề công khai cập nhật bộ đếm PostgreSQL trong một câu lệnh. Mỗi IP có 300 request trong một phút và nhận `429` khi vượt giới hạn. Giới hạn sai mật khẩu tiếp tục dùng bộ đếm riêng của Laravel theo IP và mã đề.
+Giới hạn vào đề công khai cập nhật bộ đếm PostgreSQL trong một câu lệnh. Với triển khai một tiến trình, `ATLAS_JOIN_LOCAL_QUOTA=true` chuyển bộ đếm công khai sang cache bộ nhớ của Laravel. Mỗi IP có 300 request trong một phút và nhận `429` khi vượt giới hạn. Giới hạn sai mật khẩu tiếp tục dùng bộ đếm PostgreSQL riêng theo IP và mã đề.
 
 Autosave lưu hàng đợi chưa đồng bộ theo lượt trong IndexedDB. Server dùng revision và khóa hàng lượt làm để phối hợp lưu, xác nhận và nộp. Hạn dựa trên thời gian PostgreSQL, được kiểm tra ngay trong request và tác vụ Laravel chạy mỗi 5 giây. Khóa `SKIP LOCKED` cho phép chốt theo lô trong khi request đang xử lý lượt khác. Các view PostgreSQL tính kết quả và xếp hạng trên từng phiên bản. Giám sát dùng `last_seen_at` cùng polling có giới hạn.
+
+Trong lần lưu mới, PostgreSQL kiểm tra lựa chọn thuộc phiên bản đề, ghi đáp án và cập nhật `last_seen_at` trong cùng câu lệnh. Savepoint cho phép chốt hết hạn sạch nếu trigger phát hiện vừa qua deadline. Đọc lời giải của đáp án đã khóa diễn ra sau khi giao dịch lưu commit.
 
 ## Atlas Connect
 
@@ -42,5 +44,5 @@ Autosave lưu hàng đợi chưa đồng bộ theo lượt trong IndexedDB. Serv
 
 - Role migration sở hữu đối tượng. Lệnh bootstrap cần `INSERT` trên `admin_accounts`. Role runtime cần `USAGE` trên schema và các sequence ứng dụng, quyền đọc các bảng mà service dùng và ba view kết quả. Cấp `INSERT, UPDATE` trên `questions`, `question_versions`, `exams`, `exam_versions`, `exam_attempts`, `attempt_answers`. Cấp `INSERT` trên `question_options`, `import_batches`, `join_receipts`. Cấp `INSERT, UPDATE, DELETE` trên `exam_questions`, `sessions`, `cache`, `cache_locks`.
 - Khi bật Atlas Connect cục bộ, role runtime cần `SELECT, INSERT, UPDATE` trên `mcp_connections` và `SELECT, INSERT` trên `mcp_credentials`. Probe production kiểm tra tên các đối tượng readiness bằng role runtime. Cấp quyền với vai trò migration và kiểm tra role runtime không sở hữu bảng, không có quyền tạo schema object hoặc `TRUNCATE`.
-- `/healthz` chạy trước web middleware. `/readyz` kiểm tra kết nối và đối tượng schema trong hai giây. Bật `ATLAS_LOCAL_METRICS=true` để scrape số lượng request, lỗi, tổng thời gian theo nhóm, số lượt thi đang mở và số kết nối PostgreSQL qua loopback.
+- `/healthz` chạy trước web middleware. `/readyz` kiểm tra kết nối và đối tượng schema trong hai giây. Bật `ATLAS_LOCAL_METRICS=true` để scrape số lượng request, lỗi, histogram độ trễ, số lượt thi đang mở và số kết nối PostgreSQL qua loopback. Các nhóm độ trễ là loại thao tác cố định, không chứa ID lượt, tên người thi hoặc IP.
 - Working directory chứa `resources/views` và `public/build`. Nginx kết thúc TLS và chuyển HTTP qua loopback. `ATLAS_TRUST_LOCAL_PROXY=true` chỉ tin forwarding headers từ loopback. Bản sao lưu được phục hồi vào một database riêng để kiểm tra schema và dữ liệu trước khi đưa vào quy trình vận hành.

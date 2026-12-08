@@ -26,6 +26,13 @@ async fn feedback_and_score_follow_revision_confirmation_and_session(app: Applic
     let question = questions["entries"][0]["id"].as_i64().unwrap();
     let wrong = questions["entries"][0]["options"][0]["id"].as_i64().unwrap();
     let correct = questions["entries"][0]["options"][1]["id"].as_i64().unwrap();
+    let past_end = app
+        .get(format!("{base}/questions?after=1"))
+        .with_cookies_from(&join)
+        .await;
+    past_end
+        .assert_ok()
+        .assert_json(json!({"entries":[],"next":null,"total":1}));
     let target = format!("{base}/answers/{question}");
     app.put(&target)
         .with_cookies_from(&join)
