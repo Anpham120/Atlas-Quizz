@@ -50,7 +50,8 @@ Phase 2–7 theo thứ tự trong Master Prompt. Test tải, staging và backup/
 - [x] Chạy regression PostgreSQL, bổ sung endpoint metrics cục bộ và kịch bản k6.
 - [x] Chạy workload 100 người từ GitHub-hosted runner trên HTTPS staging. Đối chiếu độ trễ, lỗi và tính toàn vẹn với PostgreSQL.
 - [ ] Đạt mục tiêu p95 end-to-end và hoàn tất các bài đo riêng trên staging.
-- [ ] Xác minh quy trình deploy, rollback và giữ bản sao lưu ngoài VPS trên môi trường đích.
+- [x] Xác minh deploy và rollback binary trên staging bằng `/readyz` qua HTTPS.
+- [ ] Xác minh quy trình giữ bản sao lưu ngoài VPS trên môi trường đích.
 
 ## Phase 7 — Atlas Connect
 

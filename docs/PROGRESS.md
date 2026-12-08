@@ -78,6 +78,7 @@ Gỡ demo WebGPU, route/API mẫu, seed user và worker mẫu từ skeleton vừ
 - Smoke cục bộ dùng binary Linux từ thư mục deploy riêng, Nginx HTTPS với chứng chỉ thử được curl xác thực và PostgreSQL đã phục hồi. Kiểm tra readiness, session có Secure/HttpOnly/SameSite=Lax và metrics lượt thi. Role runtime thiếu quyền CREATE trong schema và TRUNCATE bảng lượt thi. Binary phục vụ ứng dụng với Node ngoài PATH.
 - Smoke k6 hết giờ một người dùng đề một phút đã trả kết quả `expired` và giữ điểm khi thử lại nộp. Đạt 15/15 assertion, 0/10 lỗi HTTP và chốt một lượt sau 66 giây.
 - Đã dựng staging HTTPS trên VPS Ubuntu 24.04 x86_64 với 4 vCPU và 7,7 GiB RAM. Nginx dùng chứng chỉ IP Let's Encrypt. Timer gia hạn hai lần mỗi ngày và `certbot renew --dry-run` đã qua. Binary chạy qua systemd, dùng một database PostgreSQL 17.12 fixture riêng và chặn admin, MCP, metrics ở proxy công khai.
+- Đã thử deploy bản `f464031`, quay về binary `9da9967`, rồi triển khai lại `f464031`. Cả ba lần chuyển đều xác nhận `/readyz` qua HTTPS. Mỗi release có thư mục riêng và systemd chạy từ symlink `current`.
 - GitHub-hosted runner chạy 100 VU đồng thời. Mỗi lượt mở đề, thử lại join, tải câu, lưu và xác nhận sáu trong mười câu, nộp và thử lại nộp. Mỗi lần chạy gửi 2.400 request và kiểm tra tính toàn vẹn độc lập trong PostgreSQL theo ID workflow.
 
 | Bản triển khai | Vùng máy tải | Pool tối đa | p50 | p95 | p99 | Lỗi HTTP | Lượt chốt |
@@ -86,8 +87,11 @@ Gỡ demo WebGPU, route/API mẫu, seed user và worker mẫu từ skeleton vừ
 | Bản đầu, chạy lại | us-east-1 | 8 | 287 ms | 1.300 ms | 4.550 ms | 0/2.400 | 100 |
 | Tối ưu vào đề và nộp | us-west-2 | 8 | 232 ms | 647 ms | 1.700 ms | 0/2.400 | 100 |
 | Tối ưu vào đề và nộp | eastus2 | 16 | 259 ms | 513 ms | 669 ms | 0/2.400 | 100 |
+| Quota vào đề trong bộ nhớ | eastus2 | 16 | 260 ms | 852 ms | 1.350 ms | 0/2.400 | 100 |
+| Quota vào đề trong bộ nhớ, chạy lại khi app đã phục vụ tải | westus2 | 16 | 195 ms | 1.220 ms | 2.010 ms | 0/2.400 | 100 |
 
 - PostgreSQL xác nhận mỗi lần chạy được đối chiếu có 100 lượt duy nhất, 100 receipt, 600 đáp án xác nhận và 100 kết quả đúng. Nginx ghi riêng thời gian upstream theo đường dẫn. P95 vào đề giảm từ 4.961 ms xuống khoảng 430 ms sau khi bỏ vòng đọc và thử lại của bộ giới hạn. P95 lưu đáp án giảm từ 932 ms xuống 21 ms khi thử pool 16. Các vùng runner khác nhau nên dùng thời gian upstream để so sánh thay đổi trên VPS. [Lần chạy bản đầu](https://github.com/Anpham120/Atlas-Quizz/actions/runs/48101974453) · [Lần chạy tối ưu](https://github.com/Anpham120/Atlas-Quizz/actions/runs/48103240048)
+- Thử nghiệm cache bộ nhớ của Laravel giảm p95 upstream của join xuống khoảng 120 ms. Độ trễ tổng thể của hai lần thử cao hơn cấu hình PostgreSQL 16 kết nối đo được trước đó. Giữ binary `9da9967` và pool 16 trên staging theo kết quả end-to-end tốt nhất. PostgreSQL có phiên chờ `WalSync` trong lúc lấy mẫu, cần đo riêng thời gian ghi để xác định nguyên nhân các đỉnh trễ ở save/confirm. [Lần chạy dùng quota trong bộ nhớ](https://github.com/Anpham120/Atlas-Quizz/actions/runs/48104141253)
 - Cổng nghiệm thu còn mục tiêu p95 end-to-end 300 ms, các phép đo lạnh/ấm, mật khẩu, nhập lô, đỉnh nộp, timeout và hồi kết nối dưới tải, cùng kiểm chứng retention bản sao ngoài VPS. README có lệnh staging và cách chạy tải.
 
 ## Phase 7 — Atlas Connect thử nghiệm cục bộ
@@ -97,7 +101,7 @@ Gỡ demo WebGPU, route/API mẫu, seed user và worker mẫu từ skeleton vừ
 
 ## Kiểm tra tổng hợp
 
-- `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` và `cargo test --locked` chạy thành công. Bộ test có 17 test Rust, trong đó 14 test dùng PostgreSQL 17.12 thật và 3 test dùng fixture/parser.
+- `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` và `cargo test --locked` chạy thành công. Bộ test có 18 test Rust, trong đó 15 test dùng PostgreSQL 17.12 thật và 3 test dùng fixture/parser. Test mới kiểm tra `429` và `Retry-After` ở request vào đề vượt quota.
 - `npm ci`, `npm run types:check`, `npm run check` và `npm run build` chạy thành công. `npm audit --audit-level=low` báo 0 mục. `.env` và `.env.testing` bị bỏ qua bởi Git. Master Prompt giữ nguyên checksum đã ghi ở Phase 1.
 - Cargo Audit 0.23.0 kiểm tra 431 crate trong `Cargo.lock` với RustSec advisory DB mới tải và báo 0 mục sau khi tắt feature `chrono` dư của rmcp. Lần chạy cuối bỏ kiểm tra yanked vì crates.io index của Cargo Audit không cập nhật được. Cảnh báo bảo trì ban đầu nằm ở [RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543).
 - `tests/browser_smoke.py` chạy thành công trên Chromium qua Playwright, từ nhập TXT, công bố QR, thử truy cập ngoài phiên, đồng bộ ngoại tuyến, chấm điểm đến màn hình kết quả và xếp hạng. Workflow CI khai báo build release, smoke Chromium/MCP và đóng gói artifact. Hosted GitHub Actions đã xác nhận baseline, workflow mới đang chờ lần chạy đầu trên GitHub.
