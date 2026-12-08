@@ -49,7 +49,8 @@ Phase 2–7 theo thứ tự trong Master Prompt. Test tải, staging và backup/
 - [x] Kiểm tra staging cục bộ Linux sau Nginx/TLS và phục hồi backup PostgreSQL vào database riêng.
 - [x] Chạy regression PostgreSQL, bổ sung endpoint metrics cục bộ và kịch bản k6.
 - [x] Chạy workload 100 người từ GitHub-hosted runner trên HTTPS staging. Đối chiếu độ trễ, lỗi và tính toàn vẹn với PostgreSQL.
-- [ ] Đạt mục tiêu p95 end-to-end và hoàn tất các bài đo riêng trên staging.
+- [x] Đạt p95 end-to-end 300 ms trong workload chuẩn 100 người trên cấu hình staging một tiến trình.
+- [ ] Hoàn tất đo riêng đề có mật khẩu, nhập lô, đỉnh nộp, hết giờ, khôi phục kết nối và bảo toàn dữ liệu dưới tải.
 - [x] Xác minh deploy và rollback binary trên staging bằng `/readyz` qua HTTPS.
 - [ ] Xác minh quy trình giữ bản sao lưu ngoài VPS trên môi trường đích.
 
