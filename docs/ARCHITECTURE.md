@@ -30,6 +30,8 @@ Import TXT và Atlas Connect ghi cùng dịch vụ draft. Mỗi lô khóa hàng 
 
 Join lưu receipt theo đề và hash nonce. APP_KEY ký credential lượt làm bằng HMAC phân miền. PostgreSQL lưu SHA-256 của credential, trình duyệt giữ credential trong cookie HttpOnly theo lượt làm. Giữ APP_KEY trong quá trình triển khai lại để người thi có thể mở lại phiên và replay join. Mỗi route lượt làm kiểm tra credential và dùng phép chiếu dữ liệu riêng cho câu hỏi, xác nhận đáp án hoặc kết quả cuối.
 
+Với lượt mới, PostgreSQL tạo lượt, ghi receipt và trả về thông tin ban đầu trong một câu lệnh. Giao dịch khóa nonce để serialize retry và kiểm tra phiên bản đề đang mở trước khi ghi.
+
 Giới hạn vào đề công khai cập nhật bộ đếm PostgreSQL trong một câu lệnh. Với triển khai một tiến trình, `ATLAS_JOIN_LOCAL_QUOTA=true` chuyển bộ đếm công khai sang cache bộ nhớ của Laravel. Mỗi IP có 300 request trong một phút và nhận `429` khi vượt giới hạn. Giới hạn sai mật khẩu tiếp tục dùng bộ đếm PostgreSQL riêng theo IP và mã đề.
 
 API vào đề và API lượt làm không cần đọc hoặc ghi phiên web khi trình duyệt gửi `Sec-Fetch-Site: same-origin` qua HTTPS. Request ghi cần thêm `Origin` trùng origin ứng dụng. Các request khác chạy qua `StartSession` và kiểm tra CSRF của Laravel. Cookie lượt làm vẫn được giải mã và đối chiếu hash, đồng thời các trang Inertia và API quản trị vẫn dùng phiên PostgreSQL.

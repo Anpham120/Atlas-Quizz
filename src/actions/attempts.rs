@@ -79,7 +79,8 @@ pub async fn join(
         let lock = i64::from_be_bytes(nonce_hash[..8].try_into().expect("SHA-256 has 32 bytes"));
         db::query!("SELECT pg_advisory_xact_lock({lock})").select_one().await?;
         if let Some(prior) = receipt(exam, &nonce_hash).await? {
-            return verify_replay(prior, &payload_hash);
+            let id = verify_replay(prior, &payload_hash)?;
+            return authorized_status(id, &token).await;
         }
         let active = db::query!("SELECT published_version_id FROM exams WHERE id = {exam} AND is_open FOR SHARE")
             .scalar::<Option<i64>>()
@@ -89,23 +90,29 @@ pub async fn join(
         if active != Some(version) {
             return Err(abort_with(409, "Đề đã thay đổi. Hãy tải lại trang."));
         }
-        let id = db::query!(
-            "INSERT INTO exam_attempts (exam_version_id, participant_name, token_hash)
-             VALUES ({version}, {name}, {token_hash}) RETURNING id"
-        )
-        .scalar::<i64>()
-        .await?
-        .ok_or_else(|| abort(500))?;
         db::query!(
-            "INSERT INTO join_receipts (exam_id, nonce_hash, payload_hash, attempt_id)
-             VALUES ({exam}, {nonce_hash}, {payload_hash}, {id})"
+            "WITH started AS (
+                 INSERT INTO exam_attempts (exam_version_id, participant_name, token_hash)
+                 VALUES ({version}, {name}, {token_hash})
+                 RETURNING id, exam_version_id, status, started_at, expires_at
+             ), recorded AS (
+                 INSERT INTO join_receipts (exam_id, nonce_hash, payload_hash, attempt_id)
+                 SELECT {exam}, {nonce_hash}, {payload_hash}, id FROM started
+                 RETURNING attempt_id
+             )
+             SELECT a.id, v.title, a.status, v.feedback_mode,
+                    (extract(epoch FROM clock_timestamp()) * 1000)::bigint AS server_now,
+                    (extract(epoch FROM a.started_at) * 1000)::bigint AS started_at,
+                    0::bigint AS answered_count,
+                    (extract(epoch FROM a.expires_at) * 1000)::bigint AS expires_at
+             FROM started a JOIN recorded r ON r.attempt_id = a.id JOIN exam_versions v ON v.id = a.exam_version_id"
         )
-        .insert()
-        .await?;
-        Ok(id)
+        .select_one_as()
+        .await?
+        .ok_or_else(|| abort(500))
     })
     .await?;
-    Ok((authorized_status(attempt, &token).await?, token))
+    Ok((attempt, token))
 }
 
 pub fn cookie_name(id: i64) -> String {

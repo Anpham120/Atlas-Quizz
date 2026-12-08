@@ -91,6 +91,8 @@ async fn only_published_versions_are_public_and_join_cookies_are_bound(app: Appl
     let replay = app.post(&path).header("Idempotency-Key", &nonce).json(&input).await;
     replay.assert_ok();
     assert_eq!(replay.json()["id"], id);
+    assert_eq!(replay.json()["started_at"], joined.json()["started_at"]);
+    assert_eq!(replay.json()["expires_at"], joined.json()["expires_at"]);
     app.post(&path)
         .header("Idempotency-Key", &nonce)
         .json(json!({"participant_name":"Tên khác","password":"fixture-exam-password"}))
