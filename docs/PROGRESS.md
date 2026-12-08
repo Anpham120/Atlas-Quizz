@@ -77,7 +77,18 @@ Gỡ demo WebGPU, route/API mẫu, seed user và worker mẫu từ skeleton vừ
 - `pg_dump -Fc` trên database fixture tạo bản sao 71.305 byte với quyền `0600`. `pg_restore` vào database mới thành công. Đối chiếu số hàng giữa nguồn và bản phục hồi cho questions, exam_versions, question_options, exam_attempts, attempt_answers, join_receipts và view kết quả đều khớp với lần chạy.
 - Smoke cục bộ dùng binary Linux từ thư mục deploy riêng, Nginx HTTPS với chứng chỉ thử được curl xác thực và PostgreSQL đã phục hồi. Kiểm tra readiness, session có Secure/HttpOnly/SameSite=Lax và metrics lượt thi. Role runtime thiếu quyền CREATE trong schema và TRUNCATE bảng lượt thi. Binary phục vụ ứng dụng với Node ngoài PATH.
 - Smoke k6 hết giờ một người dùng đề một phút đã trả kết quả `expired` và giữ điểm khi thử lại nộp. Đạt 15/15 assertion, 0/10 lỗi HTTP và chốt một lượt sau 66 giây.
-- Cổng nghiệm thu còn bài tải 100 người từ một máy độc lập đến staging HTTPS, các phép đo lạnh/ấm, mật khẩu, nhập lô, đỉnh nộp, timeout, hồi kết nối và rollout/rollback trên hạ tầng đích. Chưa có số liệu p50/p95/p99 dưới tải 100 người hoặc kiểm chứng retention bản sao ngoài VPS. README có lệnh staging và cách chạy tải.
+- Đã dựng staging HTTPS trên VPS Ubuntu 24.04 x86_64 với 4 vCPU và 7,7 GiB RAM. Nginx dùng chứng chỉ IP Let's Encrypt. Timer gia hạn hai lần mỗi ngày và `certbot renew --dry-run` đã qua. Binary chạy qua systemd, dùng một database PostgreSQL 17.12 fixture riêng và chặn admin, MCP, metrics ở proxy công khai.
+- GitHub-hosted runner chạy 100 VU đồng thời. Mỗi lượt mở đề, thử lại join, tải câu, lưu và xác nhận sáu trong mười câu, nộp và thử lại nộp. Mỗi lần chạy gửi 2.400 request và kiểm tra tính toàn vẹn độc lập trong PostgreSQL theo ID workflow.
+
+| Bản triển khai | Vùng máy tải | Pool tối đa | p50 | p95 | p99 | Lỗi HTTP | Lượt chốt |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Bản đầu | westcentralus | 8 | 215 ms | 752 ms | 3.930 ms | 0/2.400 | 100 |
+| Bản đầu, chạy lại | us-east-1 | 8 | 287 ms | 1.300 ms | 4.550 ms | 0/2.400 | 100 |
+| Tối ưu vào đề và nộp | us-west-2 | 8 | 232 ms | 647 ms | 1.700 ms | 0/2.400 | 100 |
+| Tối ưu vào đề và nộp | eastus2 | 16 | 259 ms | 513 ms | 669 ms | 0/2.400 | 100 |
+
+- PostgreSQL xác nhận mỗi lần chạy được đối chiếu có 100 lượt duy nhất, 100 receipt, 600 đáp án xác nhận và 100 kết quả đúng. Nginx ghi riêng thời gian upstream theo đường dẫn. P95 vào đề giảm từ 4.961 ms xuống khoảng 430 ms sau khi bỏ vòng đọc và thử lại của bộ giới hạn. P95 lưu đáp án giảm từ 932 ms xuống 21 ms khi thử pool 16. Các vùng runner khác nhau nên dùng thời gian upstream để so sánh thay đổi trên VPS. [Lần chạy bản đầu](https://github.com/Anpham120/Atlas-Quizz/actions/runs/48101974453) · [Lần chạy tối ưu](https://github.com/Anpham120/Atlas-Quizz/actions/runs/48103240048)
+- Cổng nghiệm thu còn mục tiêu p95 end-to-end 300 ms, các phép đo lạnh/ấm, mật khẩu, nhập lô, đỉnh nộp, timeout và hồi kết nối dưới tải, cùng kiểm chứng retention bản sao ngoài VPS. README có lệnh staging và cách chạy tải.
 
 ## Phase 7 — Atlas Connect thử nghiệm cục bộ
 

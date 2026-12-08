@@ -30,6 +30,8 @@ Import TXT và Atlas Connect ghi cùng dịch vụ draft. Mỗi lô khóa hàng 
 
 Join lưu receipt theo đề và hash nonce. APP_KEY ký credential lượt làm bằng HMAC phân miền. PostgreSQL lưu SHA-256 của credential, trình duyệt giữ credential trong cookie HttpOnly theo lượt làm. Giữ APP_KEY trong quá trình triển khai lại để người thi có thể mở lại phiên và replay join. Mỗi route lượt làm kiểm tra credential và dùng phép chiếu dữ liệu riêng cho câu hỏi, xác nhận đáp án hoặc kết quả cuối.
 
+Ở cấu hình một tiến trình trên VPS, giới hạn vào đề công khai dùng bộ đếm nguyên tử trong cache `memory` của Laravel. Mỗi IP có 300 request trong một phút và nhận `429` khi vượt giới hạn. Giới hạn sai mật khẩu, phiên đăng nhập và quyền Atlas Connect vẫn dùng PostgreSQL. Khi chạy nhiều tiến trình cần áp dụng quota công khai chung ở proxy hoặc một bộ đếm dùng chung.
+
 Autosave lưu hàng đợi chưa đồng bộ theo lượt trong IndexedDB. Server dùng revision và khóa hàng lượt làm để phối hợp lưu, xác nhận và nộp. Hạn dựa trên thời gian PostgreSQL, được kiểm tra ngay trong request và tác vụ Laravel chạy mỗi 5 giây. Khóa `SKIP LOCKED` cho phép chốt theo lô trong khi request đang xử lý lượt khác. Các view PostgreSQL tính kết quả và xếp hạng trên từng phiên bản. Giám sát dùng `last_seen_at` cùng polling có giới hạn.
 
 ## Atlas Connect

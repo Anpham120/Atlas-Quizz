@@ -48,7 +48,8 @@ Phase 2–7 theo thứ tự trong Master Prompt. Test tải, staging và backup/
 
 - [x] Kiểm tra staging cục bộ Linux sau Nginx/TLS và phục hồi backup PostgreSQL vào database riêng.
 - [x] Chạy regression PostgreSQL, bổ sung endpoint metrics cục bộ và kịch bản k6.
-- [ ] Chạy workload 100 người từ máy phát tải độc lập trên HTTPS staging được phép. Ghi kết quả độ trễ, lỗi, tính toàn vẹn và các bài đo riêng.
+- [x] Chạy workload 100 người từ GitHub-hosted runner trên HTTPS staging. Đối chiếu độ trễ, lỗi và tính toàn vẹn với PostgreSQL.
+- [ ] Đạt mục tiêu p95 end-to-end và hoàn tất các bài đo riêng trên staging.
 - [ ] Xác minh quy trình deploy, rollback và giữ bản sao lưu ngoài VPS trên môi trường đích.
 
 ## Phase 7 — Atlas Connect
