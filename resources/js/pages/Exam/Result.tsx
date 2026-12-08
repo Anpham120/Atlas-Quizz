@@ -60,7 +60,9 @@ export default function Result({ summary, details, teacher }: Props) {
                 <h1 className="text-3xl font-bold">Kết quả</h1>
                 <p className="text-4xl font-bold">{summary.score}/10</p>
                 <p>
-                    {summary.correct_count} đúng · {summary.incorrect_count} sai · {summary.unanswered_count} bỏ trống
+                    {summary.total_questions - summary.unanswered_count}/{summary.total_questions} câu đã trả lời ·{' '}
+                    {summary.correct_count} đúng · {summary.incorrect_count} sai
+                    {summary.unanswered_count > 0 && ` · ${summary.unanswered_count} bỏ trống`}
                 </p>
                 <p>
                     Thời gian làm bài {Math.floor(summary.elapsed_seconds / 60)} phút {summary.elapsed_seconds % 60}{' '}

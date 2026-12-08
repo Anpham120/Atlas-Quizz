@@ -23,13 +23,6 @@ export default function Attempt({ attempt, chunk }: { attempt: AttemptStatus; ch
         answered,
     } = useAnswers(attempt, chunk);
     const [index, setIndex] = useState(0);
-    const [flags, setFlags] = useState<number[]>(() => {
-        try {
-            return JSON.parse(localStorage.getItem(`atlas-review-${attempt.id}`) ?? '[]') as number[];
-        } catch {
-            return [];
-        }
-    });
     const [remaining, setRemaining] = useState<number | null>(
         attempt.expires_at === null ? null : attempt.expires_at - attempt.server_now,
     );
@@ -43,6 +36,7 @@ export default function Attempt({ attempt, chunk }: { attempt: AttemptStatus; ch
     const selected = queued ? queued.selected_option_id : item?.selected_option_id;
     const expired = remaining !== null && remaining <= 0;
     const completed = Math.min(chunk.total, Math.max(0, answered));
+    const unanswered = chunk.total - completed;
 
     useEffect(() => {
         const timer = setInterval(() => {
@@ -118,16 +112,6 @@ export default function Attempt({ attempt, chunk }: { attempt: AttemptStatus; ch
         }
     }
 
-    function toggleFlag(id: number) {
-        const updated = flags.includes(id) ? flags.filter((flag) => flag !== id) : [...flags, id];
-        setFlags(updated);
-        try {
-            localStorage.setItem(`atlas-review-${attempt.id}`, JSON.stringify(updated));
-        } catch {
-            setError('Trình duyệt không lưu được dấu xem lại.');
-        }
-    }
-
     const seconds = remaining === null ? 0 : Math.ceil(remaining / 1000);
     const timerText =
         remaining === null
@@ -184,7 +168,7 @@ export default function Attempt({ attempt, chunk }: { attempt: AttemptStatus; ch
                                     <label
                                         key={option.id}
                                         className={`flex min-h-11 min-w-0 items-start gap-3 rounded-lg border-2 p-3
-                                ${correct ? 'bg-green-100' : wrong ? 'bg-red-100' : selected === option.id ? 'bg-atlas-accent' : ''}`}
+                                ${correct ? 'bg-green-200' : wrong ? 'bg-red-200' : selected === option.id ? 'bg-atlas-accent' : ''}`}
                                     >
                                         <input
                                             type="radio"
@@ -196,8 +180,8 @@ export default function Attempt({ attempt, chunk }: { attempt: AttemptStatus; ch
                                         <span className="font-semibold">{keys[option.position - 1]}</span>
                                         <div className="min-w-0">
                                             <Content text={option.content} />
-                                            {correct && <p>Đáp án đúng</p>}
-                                            {wrong && <p>Đã chọn sai</p>}
+                                            {correct && <span className="sr-only">Đáp án đúng</span>}
+                                            {wrong && <span className="sr-only">Đáp án sai đã chọn</span>}
                                         </div>
                                     </label>
                                 );
@@ -211,12 +195,12 @@ export default function Attempt({ attempt, chunk }: { attempt: AttemptStatus; ch
                                 Kiểm tra đáp án
                             </Button>
                         )}
-                        {item.feedback && (
-                            <div role="status" className="rounded-lg border-2 bg-atlas-bg p-3">
-                                <p className="font-semibold">
-                                    {item.feedback.is_correct ? 'Bạn trả lời đúng' : 'Bạn trả lời sai'}
-                                </p>
-                                {item.feedback.explanation && <Content text={item.feedback.explanation} />}
+                        <p role="status" className="sr-only">
+                            {item.feedback && (item.feedback.is_correct ? 'Trả lời đúng' : 'Trả lời sai')}
+                        </p>
+                        {item.feedback?.explanation && (
+                            <div className="rounded-lg border-2 bg-orange-100 p-3">
+                                <Content text={item.feedback.explanation} />
                             </div>
                         )}
                         <div className="flex flex-wrap gap-2">
@@ -230,30 +214,27 @@ export default function Attempt({ attempt, chunk }: { attempt: AttemptStatus; ch
                             >
                                 Câu sau
                             </Button>
-                            <Button
-                                variant="outline"
-                                aria-pressed={flags.includes(item.id)}
-                                onClick={() => toggleFlag(item.id)}
-                            >
-                                Xem lại
-                            </Button>
                         </div>
                     </section>
                     <details className="min-w-0 rounded-xl border-2 bg-white p-4" open>
                         <summary className="cursor-pointer font-semibold">Danh sách câu</summary>
                         <div className="mt-3 grid grid-cols-5 gap-2">
-                            {items.map((current, currentIndex) => (
-                                <button
-                                    key={current.id}
-                                    type="button"
-                                    aria-current={currentIndex === index ? 'step' : undefined}
-                                    aria-label={`Câu ${currentIndex + 1}${flags.includes(current.id) ? ', đánh dấu xem lại' : ''}`}
-                                    className={`min-h-11 rounded border ${currentIndex === index ? 'bg-atlas-primary' : flags.includes(current.id) ? 'bg-atlas-accent' : ''}`}
-                                    onClick={() => setIndex(currentIndex)}
-                                >
-                                    {currentIndex + 1}
-                                </button>
-                            ))}
+                            {items.map((current, currentIndex) => {
+                                const active = currentIndex === index;
+                                const wrong = current.feedback?.is_correct === false;
+                                return (
+                                    <button
+                                        key={current.id}
+                                        type="button"
+                                        aria-current={active ? 'step' : undefined}
+                                        aria-label={`Câu ${currentIndex + 1}${wrong ? ', trả lời sai' : ''}`}
+                                        className={`min-h-11 rounded border ${wrong ? 'border-red-700 bg-red-200' : active ? 'bg-atlas-primary' : ''} ${wrong && active ? 'outline-2 outline-offset-2 outline-atlas-ink' : ''}`}
+                                        onClick={() => setIndex(currentIndex)}
+                                    >
+                                        {currentIndex + 1}
+                                    </button>
+                                );
+                            })}
                         </div>
                     </details>
                 </div>
@@ -261,16 +242,22 @@ export default function Attempt({ attempt, chunk }: { attempt: AttemptStatus; ch
             <Button
                 className="mt-5"
                 disabled={busy || !ready || expired}
-                onClick={() => confirmation.current?.showModal()}
+                onClick={() => {
+                    if (unanswered > 0) confirmation.current?.showModal();
+                    else void finish();
+                }}
             >
                 Nộp bài
             </Button>
             <dialog
                 ref={confirmation}
-                aria-label="Xác nhận nộp bài"
+                aria-labelledby="submit-confirmation-title"
                 className="fixed inset-0 m-auto w-[min(28rem,calc(100%-2rem))] rounded-xl border-2 bg-white p-5 shadow-atlas backdrop:bg-black/35"
             >
-                <p>{chunk.total - completed} câu chưa chọn. Bạn có muốn nộp bài?</p>
+                <h2 id="submit-confirmation-title" className="text-lg font-semibold">
+                    Bạn có chắc chắn muốn nộp bài?
+                </h2>
+                <p className="mt-2">Còn {unanswered} câu chưa chọn.</p>
                 <div className="mt-4 flex gap-2">
                     <Button
                         onClick={() => {
