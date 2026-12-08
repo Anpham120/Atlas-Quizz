@@ -8,18 +8,25 @@ use laravel::testing::prelude::*;
 #[laravel::test]
 async fn feedback_and_score_follow_revision_confirmation_and_session(app: Application) -> laravel::Result<()> {
     let code = publish("instant", 0).await?;
+    let page = app.get(format!("/q/{code}")).await;
+    page.assert_ok().assert_cookie_present("atlas_quizz_session");
+    let csrf = page.cookie("XSRF-TOKEN").expect("Guest CSRF token");
     let join = app
         .post(format!("/api/v1/public/exams/{code}/join"))
+        .header("Origin", "https://atlas.test")
         .header("Idempotency-Key", "12".repeat(32))
         .json(json!({"participant_name":"Thí sinh"}))
         .await;
-    join.assert_ok();
+    join.assert_ok()
+        .assert_cookie_missing("atlas_quizz_session")
+        .assert_cookie_missing("XSRF-TOKEN");
     let id = join.json()["id"].as_i64().unwrap();
     let base = format!("/api/v1/attempts/{id}");
     app.get(format!("{base}/questions")).await.assert_not_found();
     let chunk = app.get(format!("{base}/questions")).with_cookies_from(&join).await;
     chunk
         .assert_ok()
+        .assert_cookie_missing("atlas_quizz_session")
         .assert_dont_see("Lời giải kín")
         .assert_dont_see("is_correct");
     let questions = chunk.json();
@@ -34,6 +41,25 @@ async fn feedback_and_score_follow_revision_confirmation_and_session(app: Applic
         .assert_ok()
         .assert_json(json!({"entries":[],"next":null,"total":1}));
     let target = format!("{base}/answers/{question}");
+    let guess = json!({"selected_option_id":wrong,"revision":1});
+    app.put(&target)
+        .with_cookies_from(&join)
+        .header("Sec-Fetch-Site", "cross-site")
+        .header("Origin", "https://external.test")
+        .json(&guess)
+        .await
+        .assert_status(419);
+    app.put(&target)
+        .with_cookies_from(&join)
+        .header("Origin", "https://external.test")
+        .json(&guess)
+        .await
+        .assert_status(419);
+    app.put(&target)
+        .header("Origin", "https://atlas.test")
+        .json(&guess)
+        .await
+        .assert_not_found();
     app.put(&target)
         .with_cookies_from(&join)
         .json(json!({"selected_option_id":0,"revision":1}))
@@ -48,9 +74,13 @@ async fn feedback_and_score_follow_revision_confirmation_and_session(app: Applic
     assert_eq!(untouched, Some(true));
     app.put(&target)
         .with_cookies_from(&join)
+        .with_cookies_from(&page)
+        .header("Sec-Fetch-Site", "none")
+        .header("X-CSRF-TOKEN", &csrf)
         .json(json!({"selected_option_id":wrong,"revision":2}))
         .await
-        .assert_ok();
+        .assert_ok()
+        .assert_cookie_present("atlas_quizz_session");
     app.put(&target)
         .with_cookies_from(&join)
         .json(json!({"selected_option_id":correct,"revision":1}))
@@ -61,9 +91,10 @@ async fn feedback_and_score_follow_revision_confirmation_and_session(app: Applic
         let confirm = app
             .post(format!("{target}/confirm"))
             .with_cookies_from(&join)
+            .header("Origin", "https://atlas.test")
             .json(&payload)
             .await;
-        confirm.assert_ok();
+        confirm.assert_ok().assert_cookie_missing("atlas_quizz_session");
         assert_eq!(confirm.json()["feedback"]["correct_option_id"], correct);
         assert_eq!(confirm.json()["feedback"]["is_correct"], true);
     }

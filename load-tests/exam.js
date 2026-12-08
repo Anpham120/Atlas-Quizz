@@ -57,6 +57,8 @@ export default function () {
     const headers = {
         Accept: 'application/json',
         'Content-Type': 'application/json',
+        Origin: base,
+        'Sec-Fetch-Site': 'same-origin',
         'X-XSRF-TOKEN': decodeURIComponent(csrf),
     };
     const request = { ...tags, headers };

@@ -2,11 +2,39 @@ mod handle_inertia_requests;
 
 use laravel::{
     cache, db,
-    http::{Next, middleware},
+    http::middleware::PreventRequestForgery,
+    http::{Method, Next, header, middleware},
     prelude::*,
+    session::StartSession,
 };
 
 pub use handle_inertia_requests::HandleInertiaRequests;
+
+#[derive(Clone)]
+struct SameOriginParticipant;
+
+#[middleware]
+pub async fn participant_session(mut request: Request, next: Next) -> laravel::Result<Response> {
+    // Match the framework's Fetch Metadata check and require an exact HTTPS origin for writes.
+    if request.header("Sec-Fetch-Site") == Some("same-origin") && request.is_secure() {
+        let origin = request.header(header::ORIGIN);
+        if origin.is_some_and(|origin| origin != request.origin()) {
+            request.headers_mut().remove("Sec-Fetch-Site");
+        } else if origin.is_some() || matches!(*request.method(), Method::GET | Method::HEAD) {
+            request.extensions_mut().insert(SameOriginParticipant);
+            return Ok(next.run(request).await);
+        }
+    }
+    StartSession.handle(request, next).await
+}
+
+#[middleware]
+pub async fn participant_csrf(request: Request, next: Next) -> laravel::Result<Response> {
+    if request.extension::<SameOriginParticipant>().is_some() {
+        return Ok(next.run(request).await);
+    }
+    PreventRequestForgery::new().handle(request, next).await
+}
 
 #[middleware]
 pub async fn limit_exam_joins(request: Request, next: Next) -> laravel::Result<Response> {
