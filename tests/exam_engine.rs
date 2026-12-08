@@ -29,6 +29,18 @@ async fn feedback_and_score_follow_revision_confirmation_and_session(app: Applic
     let target = format!("{base}/answers/{question}");
     app.put(&target)
         .with_cookies_from(&join)
+        .json(json!({"selected_option_id":0,"revision":1}))
+        .await
+        .assert_unprocessable();
+    let untouched = db::query!(
+        "SELECT a.last_seen_at = a.started_at AND NOT EXISTS (SELECT 1 FROM attempt_answers WHERE attempt_id = a.id)
+         FROM exam_attempts a WHERE a.id = {id}"
+    )
+    .scalar::<bool>()
+    .await?;
+    assert_eq!(untouched, Some(true));
+    app.put(&target)
+        .with_cookies_from(&join)
         .json(json!({"selected_option_id":wrong,"revision":2}))
         .await
         .assert_ok();

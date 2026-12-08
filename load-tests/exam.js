@@ -2,7 +2,7 @@ import { check, fail, sleep } from 'k6';
 import { scenario, vu } from 'k6/execution';
 import http from 'k6/http';
 import crypto from 'k6/crypto';
-import { Counter } from 'k6/metrics';
+import { Counter, Trend } from 'k6/metrics';
 
 const base = (__ENV.ATLAS_STAGING_URL || '').replace(/\/$/, '');
 const code = __ENV.ATLAS_STAGING_CODE;
@@ -11,6 +11,16 @@ const failed = new Counter('atlas_bad_results');
 const concurrency = Number(__ENV.ATLAS_VUS || 100);
 const timeoutMode = __ENV.ATLAS_EXPECT_TIMEOUT === 'yes';
 const runId = __ENV.ATLAS_RUN_ID || 'local';
+const latency = {
+    join: new Trend('atlas_join_duration', true),
+    joinReplay: new Trend('atlas_join_replay_duration', true),
+    questions: new Trend('atlas_questions_duration', true),
+    save: new Trend('atlas_save_duration', true),
+    saveReplay: new Trend('atlas_save_replay_duration', true),
+    confirm: new Trend('atlas_confirm_duration', true),
+    submit: new Trend('atlas_submit_duration', true),
+    submitReplay: new Trend('atlas_submit_replay_duration', true),
+};
 
 export const options = {
     summaryTrendStats: ['med', 'p(95)', 'p(99)', 'max'],
@@ -32,7 +42,8 @@ export function setup() {
     }
 }
 
-function demand(response, label) {
+function demand(response, label, duration) {
+    duration?.add(response.timings.duration);
     if (!check(response, { [label]: (value) => value.status === 200 })) fail(label);
     return response.json();
 }
@@ -58,14 +69,14 @@ export default function () {
         ...(__ENV.ATLAS_EXAM_PASSWORD ? { password: __ENV.ATLAS_EXAM_PASSWORD } : {}),
     });
     const joinUrl = `${base}/api/v1/public/exams/${code}/join`;
-    const joined = demand(http.post(joinUrl, body, joinParams), 'join succeeds');
-    const replay = demand(http.post(joinUrl, body, joinParams), 'join replay succeeds');
+    const joined = demand(http.post(joinUrl, body, joinParams), 'join succeeds', latency.join);
+    const replay = demand(http.post(joinUrl, body, joinParams), 'join replay succeeds', latency.joinReplay);
     if (!check(replay, { 'join replay preserves id': (response) => response.id === joined.id }))
         fail('duplicate attempt');
     if (timeoutMode && !joined.expires_at) fail('timeout fixture needs a finite duration');
 
     const attemptUrl = `${base}/api/v1/attempts/${joined.id}`;
-    const chunk = demand(http.get(`${attemptUrl}/questions`, request), 'question chunk loads');
+    const chunk = demand(http.get(`${attemptUrl}/questions`, request), 'question chunk loads', latency.questions);
     const selected = chunk.entries.slice(0, Number(__ENV.ATLAS_QUESTIONS_PER_VU || 6));
     if (selected.length === 0) fail('fixture must contain questions');
     for (const item of selected) {
@@ -73,12 +84,13 @@ export default function () {
         const option = item.options[1].id;
         const url = `${attemptUrl}/answers/${item.id}`;
         const saved = JSON.stringify({ selected_option_id: option, revision: 1 });
-        demand(http.put(url, saved, request), 'answer saved');
-        demand(http.put(url, saved, request), 'save retry accepted');
+        demand(http.put(url, saved, request), 'answer saved', latency.save);
+        demand(http.put(url, saved, request), 'save retry accepted', latency.saveReplay);
         if (joined.feedback_mode === 'instant') {
             const confirmation = demand(
                 http.post(`${url}/confirm`, JSON.stringify({ selected_option_id: option, revision: 2 }), request),
                 'answer confirmed',
+                latency.confirm,
             );
             if (!check(confirmation, { 'fixture key is confirmed correct': (row) => row.feedback.is_correct }))
                 fail('wrong confirmation for fixture key');
@@ -90,8 +102,12 @@ export default function () {
     }
     const summary = timeoutMode
         ? demand(http.get(`${attemptUrl}/result`, request), 'expired result is available')
-        : demand(http.post(`${attemptUrl}/submit`, null, request), 'submitted');
-    const retried = demand(http.post(`${attemptUrl}/submit`, null, request), 'submit retry accepted');
+        : demand(http.post(`${attemptUrl}/submit`, null, request), 'submitted', latency.submit);
+    const retried = demand(
+        http.post(`${attemptUrl}/submit`, null, request),
+        'submit retry accepted',
+        latency.submitReplay,
+    );
     const expected = ((10 * selected.length) / chunk.total).toFixed(2);
     const ok = check(summary, {
         'saved answers are all graded': (row) =>

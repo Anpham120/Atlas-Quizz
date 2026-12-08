@@ -11,22 +11,33 @@ struct Counters {
     requests: AtomicU64,
     errors: AtomicU64,
     elapsed_ms: AtomicU64,
+    buckets: [AtomicU64; BOUNDS_MS.len() + 1],
 }
 
-static GROUPS: [Counters; 4] = [const {
+const LABELS: [&str; 7] = ["http", "save", "confirm", "import", "join", "questions", "submit"];
+const BOUNDS_MS: [u64; 10] = [10, 25, 50, 100, 200, 300, 500, 1_000, 2_500, 5_000];
+static GROUPS: [Counters; LABELS.len()] = [const {
     Counters {
         requests: AtomicU64::new(0),
         errors: AtomicU64::new(0),
         elapsed_ms: AtomicU64::new(0),
+        buckets: [const { AtomicU64::new(0) }; BOUNDS_MS.len() + 1],
     }
-}; 4];
-const LABELS: [&str; 4] = ["http", "save", "confirm", "import"];
+}; LABELS.len()];
 
 #[middleware]
 pub async fn observe(request: Request, next: Next) -> Response {
     let path = request.path();
-    let group = if path.starts_with("/api/v1/attempts/") && path.contains("/answers/") {
-        if path.ends_with("/confirm") { 2 } else { 1 }
+    let group = if path.starts_with("/api/v1/attempts/") {
+        match path.rsplit('/').next() {
+            Some("confirm") => 2,
+            Some("questions") => 5,
+            Some("submit") => 6,
+            _ if path.contains("/answers/") => 1,
+            _ => 0,
+        }
+    } else if path.starts_with("/api/v1/public/exams/") && path.ends_with("/join") {
+        4
     } else if path == "/api/v1/admin/import/parse" || path.ends_with("/batches") {
         3
     } else {
@@ -46,7 +57,7 @@ pub async fn metrics(request: Request) -> laravel::Result<Response> {
     if !enabled || !request.ip().is_loopback() {
         return Err(laravel::abort(404));
     }
-    let mut body = String::new();
+    let mut body = String::from("# TYPE atlas_request_duration_milliseconds histogram\n");
     use std::fmt::Write;
     for (group, values) in LABELS.iter().zip(&GROUPS) {
         let _ = writeln!(
@@ -62,6 +73,22 @@ pub async fn metrics(request: Request) -> laravel::Result<Response> {
         let _ = writeln!(
             body,
             "atlas_request_duration_milliseconds_total{{group=\"{group}\"}} {}",
+            values.elapsed_ms.load(Relaxed)
+        );
+        let mut cumulative = 0;
+        for (bound, bucket) in BOUNDS_MS.iter().zip(&values.buckets) {
+            cumulative += bucket.load(Relaxed);
+            let _ = writeln!(
+                body,
+                "atlas_request_duration_milliseconds_bucket{{group=\"{group}\",le=\"{bound}\"}} {cumulative}"
+            );
+        }
+        cumulative += values.buckets[BOUNDS_MS.len()].load(Relaxed);
+        let _ = writeln!(
+            body,
+            "atlas_request_duration_milliseconds_bucket{{group=\"{group}\",le=\"+Inf\"}} {cumulative}\n\
+             atlas_request_duration_milliseconds_count{{group=\"{group}\"}} {cumulative}\n\
+             atlas_request_duration_milliseconds_sum{{group=\"{group}\"}} {}",
             values.elapsed_ms.load(Relaxed)
         );
     }
@@ -83,8 +110,11 @@ pub async fn metrics(request: Request) -> laravel::Result<Response> {
 }
 
 fn record(metrics: &Counters, status: u16, elapsed: Duration) {
+    let milliseconds = elapsed.as_millis() as u64;
+    let bucket = BOUNDS_MS.partition_point(|&bound| bound < milliseconds);
     metrics.requests.fetch_add(1, Relaxed);
-    metrics.elapsed_ms.fetch_add(elapsed.as_millis() as u64, Relaxed);
+    metrics.elapsed_ms.fetch_add(milliseconds, Relaxed);
+    metrics.buckets[bucket].fetch_add(1, Relaxed);
     if status >= 400 {
         metrics.errors.fetch_add(1, Relaxed);
     }

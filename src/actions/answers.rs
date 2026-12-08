@@ -136,7 +136,7 @@ pub async fn save(
                 && previous.selected_option_id == selected
                 && (!confirm || previous.confirmed)
             {
-                return Ok(Some(response(id, question, previous, confirm).await?));
+                return Ok(Some(previous));
             }
             if previous.confirmed || previous.revision >= revision {
                 return Err(abort_with(409, "Câu này đã khóa hoặc có lần lưu mới hơn."));
@@ -146,47 +146,42 @@ pub async fn save(
             return Ok(None);
         }
         let version = attempt.version_id;
-        let allowed = db::query!(
-            "SELECT EXISTS(SELECT 1 FROM exam_questions eq WHERE eq.id = {question} AND eq.exam_version_id = {version}
-               AND ({selected}::bigint IS NULL OR EXISTS(SELECT 1 FROM question_options o
-                    WHERE o.id = {selected} AND o.question_version_id = eq.question_version_id)))"
-        )
-        .scalar::<bool>()
-        .await?
-        .unwrap_or(false);
-        if !allowed {
-            return Err(abort_with(422, "Câu hỏi hoặc lựa chọn không thuộc lượt thi."));
-        }
-
-        let write: laravel::Result<AnswerState> = db::transaction(async |_| {
+        let write: laravel::Result<Option<AnswerState>> = db::transaction(async |_| {
             db::query!(
-                "INSERT INTO attempt_answers (attempt_id, exam_question_id, selected_option_id, revision, confirmed_at)
-                 VALUES ({id}, {question}, {selected}, {revision}, CASE WHEN {confirm} THEN clock_timestamp() END)
-                 ON CONFLICT (attempt_id, exam_question_id) DO UPDATE SET
-                   selected_option_id = EXCLUDED.selected_option_id, revision = EXCLUDED.revision,
-                   confirmed_at = EXCLUDED.confirmed_at
-                 RETURNING selected_option_id, revision, confirmed_at IS NOT NULL AS confirmed"
+                "WITH written AS (
+                     INSERT INTO attempt_answers (attempt_id, exam_question_id, selected_option_id, revision, confirmed_at)
+                     SELECT {id}, eq.id, {selected}, {revision}, CASE WHEN {confirm} THEN clock_timestamp() END
+                     FROM exam_questions eq WHERE eq.id = {question} AND eq.exam_version_id = {version}
+                       AND ({selected}::bigint IS NULL OR EXISTS (
+                         SELECT 1 FROM question_options o WHERE o.id = {selected} AND o.question_version_id = eq.question_version_id
+                       ))
+                     ON CONFLICT (attempt_id, exam_question_id) DO UPDATE SET
+                       selected_option_id = EXCLUDED.selected_option_id, revision = EXCLUDED.revision,
+                       confirmed_at = EXCLUDED.confirmed_at
+                     RETURNING selected_option_id, revision, confirmed_at IS NOT NULL AS confirmed
+                 ) UPDATE exam_attempts a SET last_seen_at = GREATEST(a.last_seen_at, clock_timestamp())
+                 FROM written WHERE a.id = {id}
+                 RETURNING written.selected_option_id, written.revision, written.confirmed"
             )
             .select_one_as()
-            .await?
-            .ok_or_else(|| abort(500))
+            .await
         })
         .await;
-        let answer = match write {
-            Ok(answer) => answer,
+        match write {
+            Ok(Some(answer)) => Ok(Some(answer)),
+            Ok(None) => Err(abort_with(422, "Câu hỏi hoặc lựa chọn không thuộc lượt thi.")),
             Err(error) => {
                 if lock(id, token).await?.expired {
                     expire(id).await?;
                     return Ok(None);
                 }
-                return Err(error);
+                Err(error)
             }
-        };
-        touch(id).await?;
-        Ok(Some(response(id, question, answer, confirm).await?))
+        }
     })
     .await?;
-    saved.ok_or_else(|| abort_with(409, "Lượt thi đã kết thúc."))
+    let answer = saved.ok_or_else(|| abort_with(409, "Lượt thi đã kết thúc."))?;
+    response(id, question, answer, confirm).await
 }
 
 pub async fn heartbeat(id: i64, token: &str) -> laravel::Result<()> {
