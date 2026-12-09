@@ -1,0 +1,69 @@
+name: Atlas image on GHCR
+
+on:
+    push:
+        branches: [main, staging/atlas-load]
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: atlas-image-ghcr
+
+jobs:
+    publish:
+        runs-on: ubuntu-24.04
+        permissions:
+            contents: read
+            packages: write
+        outputs:
+            image: ${{ steps.source.outputs.image }}
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  persist-credentials: false
+            - name: Resolve release image tag
+              id: source
+              run: |
+                  source_id=$(python3 infrastructure/docker/source.py "$GITHUB_SHA")
+                  repository="ghcr.io/${GITHUB_REPOSITORY,,}"
+                  printf 'source_id=%s\nimage=%s:src-%s\n' "$source_id" "$repository" "$source_id" >> "$GITHUB_OUTPUT"
+            - name: Sign in to GHCR
+              env:
+                  GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+              run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+            - name: Build and publish the Atlas image
+              env:
+                  IMAGE: ${{ steps.source.outputs.image }}
+                  SOURCE_ID: ${{ steps.source.outputs.source_id }}
+              run: |
+                  if docker buildx imagetools inspect "$IMAGE" >/dev/null 2>&1; then
+                      echo "Release image already exists at $IMAGE"
+                      exit 0
+                  fi
+                  docker buildx build --load \
+                      --file infrastructure/docker/Dockerfile \
+                      --build-arg "VCS_REF=$GITHUB_SHA" \
+                      --build-arg "ATLAS_SOURCE_ID=$SOURCE_ID" \
+                      --tag "$IMAGE" .
+                  docker run --rm --network none --entrypoint /bin/sh "$IMAGE" \
+                      -ec 'test -s /app/public/build/manifest.json && /app/atlas-quizz --version'
+                  docker push "$IMAGE"
+
+    verify:
+        runs-on: ubuntu-24.04
+        needs: publish
+        permissions:
+            packages: read
+        steps:
+            - name: Pull published image on a separate runner
+              env:
+                  GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  IMAGE: ${{ needs.publish.outputs.image }}
+              run: |
+                  printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+                  docker pull "$IMAGE"
+                  docker run --rm --network none --entrypoint /bin/sh "$IMAGE" \
+                      -ec 'test -s /app/public/build/manifest.json && /app/atlas-quizz --version'
+                  docker image inspect "$IMAGE" --format '{{join .RepoDigests "\n"}}'
