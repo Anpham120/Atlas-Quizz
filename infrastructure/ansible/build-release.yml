@@ -1,0 +1,116 @@
+---
+- name: Kiểm tra cấu hình build
+  ansible.builtin.assert:
+    that:
+      - atlas_compile_jobs is match('^[1-9][0-9]*$')
+      - atlas_source_revision.stdout is match('^[0-9a-f]{40,64}$')
+    quiet: true
+
+- name: Đóng gói và build mã nguồn trong thư mục tạm
+  vars:
+    atlas_source_dir: "{{ atlas_workspace.path }}/source"
+    atlas_source_mount: "type=bind,source={{ atlas_source_dir }},target=/src"
+  block:
+    - name: Tạo thư mục tạm trên máy cá nhân
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: atlas-source-
+      register: atlas_source_archive
+      delegate_to: localhost
+      become: false
+
+    - name: Đóng gói các tệp build từ Git
+      ansible.builtin.command:
+        argv:
+          - git
+          - -C
+          - "{{ atlas_controller_root }}"
+          - archive
+          - --format=tar.gz
+          - "--output={{ atlas_source_archive.path }}/source.tar.gz"
+          - "{{ atlas_source_revision.stdout }}"
+          - --
+          - .cargo
+          - Cargo.toml
+          - Cargo.lock
+          - build.rs
+          - database
+          - package.json
+          - package-lock.json
+          - public
+          - resources
+          - rust-toolchain.toml
+          - src
+          - tsconfig.json
+          - vite.config.ts
+      delegate_to: localhost
+      become: false
+
+    - name: Chuyển mã nguồn sang VPS
+      ansible.builtin.copy:
+        src: "{{ atlas_source_archive.path }}/source.tar.gz"
+        dest: "{{ atlas_workspace.path }}/source.tar.gz"
+        mode: '0600'
+
+    - name: Tạo thư mục build trên VPS
+      ansible.builtin.file:
+        path: "{{ atlas_source_dir }}"
+        state: directory
+        mode: '0700'
+
+    - name: Giải nén mã nguồn build
+      ansible.builtin.unarchive:
+        src: "{{ atlas_workspace.path }}/source.tar.gz"
+        dest: "{{ atlas_source_dir }}"
+        remote_src: true
+
+    - name: Build frontend trong container Node.js
+      ansible.builtin.command:
+        argv: [docker, run, --rm, --mount, "{{ atlas_source_mount }}", --workdir, /src, "{{ atlas_node_builder }}", bash, -ec, 'npm ci && npm run build']
+
+    - name: Build binary Linux trong container Rust
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --mount
+          - "{{ atlas_source_mount }}"
+          - --workdir
+          - /src
+          - --env
+          - RUSTUP_TOOLCHAIN=1.99.0
+          - "{{ atlas_rust_builder }}"
+          - cargo
+          - build
+          - --release
+          - --locked
+          - --jobs
+          - "{{ atlas_compile_jobs }}"
+          - --target-dir
+          - target
+
+    - name: Đóng gói binary và giao diện trên VPS
+      ansible.builtin.command:
+        argv:
+          - tar
+          - -czf
+          - "{{ atlas_bundle_source }}"
+          - -C
+          - "{{ atlas_source_dir }}/target/release"
+          - atlas-quizz
+          - -C
+          - "{{ atlas_source_dir }}"
+          - resources/views
+          - public/build
+          - public/atlas.svg
+          - public/fonts
+
+  always:
+    - name: Xóa gói nguồn tạm trên máy cá nhân
+      ansible.builtin.file:
+        path: "{{ atlas_source_archive.path }}"
+        state: absent
+      delegate_to: localhost
+      become: false
+      when: atlas_source_archive.path is defined

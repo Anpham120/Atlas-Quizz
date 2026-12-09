@@ -8,22 +8,33 @@
       - atlas_url is match('^https?://[a-zA-Z0-9.-]+(:[0-9]{1,5})?$')
       - atlas_url.startswith('https://') or atlas_url == 'http://127.0.0.1:' ~ atlas_app_port
       - atlas_operation != 'restore' or not atlas_existing.stat.exists
+      - atlas_operation != 'restore' or atlas_snapshot_request | length > 0
     fail_msg: Kiểm tra địa chỉ, cổng và tên instance. Phục hồi cần một instance trống.
 
 - name: Kiểm tra gói release
   ansible.builtin.stat:
-    path: "{{ lookup('ansible.builtin.env', 'ATLAS_RELEASE_BUNDLE') }}"
+    path: "{{ atlas_controller_bundle }}"
     get_checksum: true
     checksum_algorithm: sha256
   register: atlas_bundle
   delegate_to: localhost
   become: false
 
-- name: Xác nhận có gói release
+- name: Xác nhận nguồn release
   ansible.builtin.assert:
     that:
-      - atlas_bundle.stat.exists and atlas_bundle.stat.isreg
+      - (atlas_bundle.stat.exists and atlas_bundle.stat.isreg) or (atlas_remote and not atlas_bundle.stat.exists and not atlas_release_override)
+    fail_msg: Gói release chỉ định cần là một tệp có sẵn trên máy điều khiển.
     quiet: true
+
+- name: Xác định commit nguồn để build trên VPS
+  ansible.builtin.command:
+    argv: [git, -C, "{{ atlas_controller_root }}", rev-parse, --verify, HEAD]
+  register: atlas_source_revision
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  when: not atlas_bundle.stat.exists
 
 - name: Kiểm tra volume của instance mới
   ansible.builtin.command:
@@ -45,9 +56,12 @@
 
 - name: Áp dụng gói triển khai
   vars:
-    atlas_release: "{{ atlas_state }}/releases/{{ atlas_bundle.stat.checksum }}"
+    atlas_build_from_source: "{{ not atlas_bundle.stat.exists }}"
+    atlas_builder_hash: "{{ ([atlas_node_builder, atlas_rust_builder] | join(' ') | hash('sha256'))[:12] }}"
+    atlas_release_id: "{{ ('git-' ~ atlas_source_revision.stdout ~ '-' ~ atlas_builder_hash) if atlas_build_from_source else atlas_bundle.stat.checksum }}"
+    atlas_release: "{{ atlas_state }}/releases/{{ atlas_release_id }}"
     atlas_bundle_source: "{{ (atlas_workspace.path ~ '/release.tar.gz') if atlas_remote else atlas_bundle.stat.path }}"
-    atlas_restore_source: "{{ (atlas_workspace.path ~ '/snapshot.tar.gz') if atlas_remote else lookup('ansible.builtin.env', 'ATLAS_SNAPSHOT') }}"
+    atlas_restore_source: "{{ (atlas_workspace.path ~ '/snapshot.tar.gz') if atlas_remote else atlas_controller_snapshot }}"
   block:
     - name: Tạo thư mục thử giải nén bản sao lưu
       ansible.builtin.tempfile:
@@ -59,7 +73,7 @@
 
     - name: Chuyển bản sao lưu đến VPS
       ansible.builtin.copy:
-        src: "{{ lookup('ansible.builtin.env', 'ATLAS_SNAPSHOT') }}"
+        src: "{{ atlas_controller_snapshot }}"
         dest: "{{ atlas_restore_source }}"
         mode: '0600'
       when: atlas_remote and atlas_operation == 'restore'
@@ -95,7 +109,11 @@
         src: "{{ atlas_bundle.stat.path }}"
         dest: "{{ atlas_bundle_source }}"
         mode: '0600'
-      when: atlas_remote and not atlas_release_exists.stat.exists
+      when: atlas_remote and not atlas_build_from_source and not atlas_release_exists.stat.exists
+
+    - name: Build release từ commit đang checkout
+      ansible.builtin.include_tasks: build-release.yml
+      when: atlas_build_from_source and not atlas_release_exists.stat.exists
 
     - name: Giải nén release theo checksum
       ansible.builtin.command:
@@ -213,7 +231,7 @@
 
     - name: Hiển thị địa chỉ triển khai
       ansible.builtin.debug:
-        msg: "Atlas Quizz đã sẵn sàng tại {{ atlas_url }}."
+        msg: "Atlas Quizz đã sẵn sàng tại {{ atlas_url }}{{ ' trên VPS' if atlas_remote else '' }}."
 
   rescue:
     - name: Kiểm tra cấu hình candidate

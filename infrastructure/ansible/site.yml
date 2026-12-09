@@ -9,18 +9,18 @@
         that: groups.get('atlas_vps', []) | length == 1
         fail_msg: Inventory cần đúng một VPS trong nhóm atlas_vps.
         quiet: true
-      when: lookup('ansible.builtin.env', 'ATLAS_REMOTE') == '1'
+      when: atlas_run_remotely | default(lookup('ansible.builtin.env', 'ATLAS_REMOTE') == '1') | bool
 
 - name: Vận hành Atlas Quizz trên VPS
-  hosts: "{{ 'atlas_vps' if lookup('ansible.builtin.env', 'ATLAS_REMOTE') == '1' else 'localhost' }}"
+  hosts: "{{ 'atlas_vps' if (atlas_run_remotely | default(lookup('ansible.builtin.env', 'ATLAS_REMOTE') == '1') | bool) else 'localhost' }}"
   become: "{{ atlas_remote }}"
   gather_facts: false
   vars:
-    atlas_remote: "{{ lookup('ansible.builtin.env', 'ATLAS_REMOTE') == '1' }}"
-    atlas_operation: "{{ lookup('ansible.builtin.env', 'ATLAS_OPERATION') }}"
-    atlas_controller_root: "{{ lookup('ansible.builtin.env', 'ATLAS_REPO_ROOT') }}"
+    atlas_remote: "{{ atlas_run_remotely | default(lookup('ansible.builtin.env', 'ATLAS_REMOTE') == '1') | bool }}"
+    atlas_operation: "{{ atlas_action | default(atlas_default_operation | default(lookup('ansible.builtin.env', 'ATLAS_OPERATION'))) }}"
+    atlas_controller_root: "{{ (playbook_dir ~ '/../..') | realpath }}"
     atlas_root: "{{ '/opt/atlas-quizz-managed' if atlas_remote else atlas_controller_root }}"
-    atlas_instance: "{{ atlas_target_instance | default(lookup('ansible.builtin.env', 'ATLAS_INSTANCE')) }}"
+    atlas_instance: "{{ atlas_target_instance | default(lookup('ansible.builtin.env', 'ATLAS_INSTANCE') | default('default', true)) }}"
     atlas_state: "{{ atlas_root }}/.atlas-deploy/{{ atlas_instance }}"
     atlas_remote_lock: "{{ atlas_root }}/.atlas-deploy/.{{ atlas_instance }}.lock"
     atlas_project: "atlas-quizz-{{ (atlas_state | hash('sha256'))[:16] }}"
@@ -33,6 +33,13 @@
     atlas_candidate: "{{ atlas_compose_base + ['--env-file', atlas_state ~ '/candidate.env'] }}"
     atlas_snapshot_script: "{{ (atlas_workspace.path ~ '/snapshot.py') if atlas_remote else (playbook_dir ~ '/snapshot.py') }}"
     atlas_pg_backup_script: "{{ (atlas_workspace.path ~ '/backup.sh') if atlas_remote else (playbook_dir ~ '/../postgres/backup.sh') }}"
+    atlas_release_override: "{{ atlas_release_bundle | default(lookup('ansible.builtin.env', 'ATLAS_RELEASE_BUNDLE')) }}"
+    atlas_controller_bundle: "{{ (atlas_controller_root, atlas_release_override | default('.atlas-artifacts/atlas-quizz-linux.tar.gz', true) | expanduser) | path_join }}"
+    atlas_snapshot_request: "{{ atlas_snapshot_file | default(lookup('ansible.builtin.env', 'ATLAS_SNAPSHOT')) }}"
+    atlas_controller_snapshot: "{{ (atlas_controller_root, atlas_snapshot_request | expanduser) | path_join }}"
+    atlas_node_builder: node:24.23.0-bookworm-slim
+    atlas_rust_builder: rust:1.99.0-bookworm
+    atlas_compile_jobs: "{{ atlas_build_jobs | default(2) | string }}"
   tasks:
     - name: Kiểm tra lệnh và phạm vi quản lý
       ansible.builtin.assert:

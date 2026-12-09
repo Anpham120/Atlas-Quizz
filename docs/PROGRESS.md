@@ -197,7 +197,12 @@ Các tình huống riêng trên cùng release `6148e12` đều đạt ngưỡng 
 
 - Thêm inventory mẫu và `./atlas --inventory ... deploy`. Máy điều khiển chạy Ansible, chuyển gói binary và asset sang VPS, chuẩn bị Python nếu thiếu, cài Docker Engine và Compose v2 rồi khởi động ứng dụng. Mặc định truy cập qua SSH tunnel. Dữ liệu cấu hình trên VPS nằm dưới `/opt/atlas-quizz-managed`.
 - Kiểm thử trên máy ảo Ubuntu 24.04.5 mới, xác nhận Docker chưa được cài trước lần chạy đầu. Ansible cài Docker 29.1.3 và Compose v2 2.40.3, khởi động Docker, lấy các image và trả `readyz` thành công. Qua SSH tunnel, Chromium đăng nhập bằng tài khoản tạo qua inventory, nhập và công bố đề, làm bài, đồng bộ ngoại tuyến và xem kết quả.
-- Bản sao lưu được xác minh khi truyền về `backups/` trên máy điều khiển trước khi xóa volume trên VPS. Kiểm thử từ chối thư mục nhận có quyền quá rộng xác nhận ứng dụng được chạy lại và dữ liệu giữ nguyên. Sau khi xóa instance và chạy `restore` qua SSH, hash của tài khoản, đề thi, lượt làm, đáp án, kết quả và khóa ứng dụng trùng bản gốc. Lệnh triển khai tại chỗ cũng được chạy lại với gói release. [Hướng dẫn inventory](../README.md#khởi-tạo-vps-mới-qua-ssh)
+- Bản sao lưu được xác minh khi truyền về `backups/` trên máy điều khiển trước khi xóa volume trên VPS. Kiểm thử từ chối thư mục nhận có quyền quá rộng xác nhận ứng dụng được chạy lại và dữ liệu giữ nguyên. Sau khi xóa instance và chạy `restore` qua SSH, hash của tài khoản, đề thi, lượt làm, đáp án, kết quả và khóa ứng dụng trùng bản gốc. Lệnh triển khai tại chỗ cũng được chạy lại với gói release. [Hướng dẫn inventory](../README.md#triển-khai-từ-máy-cá-nhân)
+
+### Runbook chạy trực tiếp từ bản clone trên máy cá nhân
+
+- Thêm `infrastructure/ansible/runbook.yml` làm điểm chạy trực tiếp bằng `ansible-playbook`. Từ bản clone thử thiếu gói release, runbook chỉ chuyển các tệp build được theo dõi trong Git rồi chạy Node.js 24.23.0 và Rust 1.99.0 trong container trên VPS thử nghiệm. PostgreSQL khởi động, migration thành công, `/readyz`, trang đăng nhập và JavaScript Vite trả HTTP 200.
+- Chạy lần hai cùng commit dùng lại release và giữ cùng container ứng dụng. Với gói release đã có trên máy điều khiển, cùng runbook đã triển khai, chuyển bản sao về repo, phục hồi từ đường dẫn tương đối `backups/...` và dọn cổng cùng volume. Điểm chạy mới mặc định triển khai. Chọn các thao tác khác bằng `-e atlas_action=...`. [Hướng dẫn trên máy cá nhân](../README.md#triển-khai-từ-máy-cá-nhân)
 
 ## Phase 7 — Atlas Connect thử nghiệm cục bộ
 

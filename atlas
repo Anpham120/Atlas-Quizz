@@ -62,7 +62,6 @@ esac
 
 instance=${ATLAS_INSTANCE:-default}
 [[ $instance =~ ^[a-z][a-z0-9-]{0,24}$ ]] || { printf 'ATLAS_INSTANCE không hợp lệ.\n' >&2; exit 2; }
-export ATLAS_REPO_ROOT="$root"
 export ATLAS_OPERATION="$operation"
 export ATLAS_INSTANCE="$instance"
 export ATLAS_MANAGED_DIR="$root/.atlas-deploy/$instance"
@@ -90,11 +89,15 @@ if [[ $operation == restore ]]; then
     shift
 fi
 if [[ $operation == deploy || $operation == restore ]]; then
-    if (($# == 0)) && [[ ! -f $default_release ]]; then
-        package "$default_release"
+    if (($# == 0)) && [[ $ATLAS_REMOTE == 1 && ! -f $default_release ]]; then
+        unset ATLAS_RELEASE_BUNDLE
+    else
+        if (($# == 0)) && [[ ! -f $default_release ]]; then
+            package "$default_release"
+        fi
+        export ATLAS_RELEASE_BUNDLE
+        ATLAS_RELEASE_BUNDLE=$(realpath -e -- "${1:-$default_release}")
     fi
-    export ATLAS_RELEASE_BUNDLE
-    ATLAS_RELEASE_BUNDLE=$(realpath -e -- "${1:-$default_release}")
 fi
 
 exec ansible-playbook "${inventory_args[@]}" infrastructure/ansible/site.yml
