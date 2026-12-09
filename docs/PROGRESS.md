@@ -139,6 +139,18 @@ Workflow dùng cùng release `48d586c`, PostgreSQL pool 16 và quota của một
 - Bài nộp dồn trên release mới từ `centralus` đạt p50 218,83 ms, p95 248,98 ms và p99 435,19 ms khi gộp các request. Riêng lần nộp đầu có p95 đầu cuối 443,35 ms. Nginx đo p95 upstream 233 ms ở lần nộp đầu và 21 ms khi thử lại. Cả 100 lượt bắt đầu nộp trong cửa sổ hai giây. PostgreSQL xác nhận 100 lượt, 600 đáp án và thời điểm chốt nằm trong khoảng 203 ms. Có 0 lỗi trong 2.400 request. [Bài nộp dồn trên release mới](https://github.com/Anpham120/Atlas-Quizz/actions/runs/48188197624/job/147952747559)
 - Phase 6 còn xác nhận độ ổn định qua nhiều lần chạy, giảm độ trễ riêng của lần nộp đầu khi nộp dồn và kiểm chứng khôi phục từ bản sao ngoài VPS. Cấu hình staging vẫn giữ đồng bộ ghi của PostgreSQL và ngưỡng p95 300 ms.
 
+### Thử gom đồng bộ WAL khi nộp dồn
+
+Giữ release `889e890`, pool 16 và kịch bản 100 lượt. Một truy vấn đọc điểm của đề 10 câu thực thi trong 0,725 ms với các trang dữ liệu đã có trong bộ nhớ. Khi nộp dồn, các phiên PostgreSQL chờ `WALWrite` và `WalSync` trong lệnh cập nhật trạng thái. `pg_test_fsync` đo `fdatasync` khoảng 3,0 ms mỗi lần ghi 8 KiB trên cùng ổ lưu trữ. Thử `commit_delay=1500` µs cho riêng tài khoản ứng dụng trong database staging theo điểm khởi đầu của PostgreSQL. Cả ba lần chạy giữ `fsync=on`, `synchronous_commit=on` và `commit_siblings=5`. [Tài liệu WAL PostgreSQL 17](https://www.postgresql.org/docs/17/wal-configuration.html)
+
+| Cấu hình | Vùng runner | P50/P95/P99 nộp lần đầu từ runner | P95 nộp lần đầu tại máy chủ | P95 toàn đợt | Số lần sync WAL |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Mặc định | eastus | 306,19 / 314,11 / 319,54 ms | 82 ms | 271,97 ms | 705 |
+| Chờ 1.500 µs | us-west-2 | 305,20 / 322,41 / 322,98 ms | 100 ms | 295,03 ms | 581 |
+| Trở về mặc định | eastus | 325,06 / 342,64 / 344,30 ms | 108 ms | 318,67 ms | 909 |
+
+Mỗi lần chạy đạt 3.500 kiểm tra và có 0 lỗi trên 2.400 request. PostgreSQL đối chiếu đủ 100 lượt, 100 receipt, 600 đáp án đã xác nhận và 100 điểm 6/10 mỗi lần. Bộ đếm WAL thuộc toàn cluster, còn P95 từ runner chịu ảnh hưởng của vùng máy tải. Kết quả thử nằm trong khoảng dao động của hai mốc mặc định. Đã trả staging về `commit_delay=0` và xác nhận `/readyz` qua HTTPS. [Mặc định](https://github.com/Anpham120/Atlas-Quizz/actions/runs/48188197624/job/147955255900) · [Thử cấu hình](https://github.com/Anpham120/Atlas-Quizz/actions/runs/48188197624/job/147955704048) · [Sau khi khôi phục](https://github.com/Anpham120/Atlas-Quizz/actions/runs/48188197624/job/147956199299)
+
 ## Phase 7 — Atlas Connect thử nghiệm cục bộ
 
 - Thêm adapter rmcp 3.12.1 trong `src/integrations/mcp/`, dịch vụ credential `src/actions/connections.rs`, migration `create_mcp_credentials`, handler quản trị, trang `Admin/Connect.tsx` và `tests/mcp_smoke.py`. Bảy tool phục vụ schema, parser, draft, batch, kiểm tra và hàng chờ duyệt. Credential có phạm vi, ngày hết hạn, quota và thu hồi. Tool dùng chung parser và dịch vụ draft với web.
