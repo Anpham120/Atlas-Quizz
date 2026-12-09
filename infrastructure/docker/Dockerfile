@@ -26,8 +26,8 @@ LABEL org.opencontainers.image.source="https://github.com/Anpham120/Atlas-Quizz"
 WORKDIR /app
 COPY --from=backend /src/target/release/atlas-quizz ./atlas-quizz
 COPY --from=frontend /src/public/build ./public/build
-COPY resources/views ./resources/views
-COPY public/atlas.svg ./public/atlas.svg
-COPY public/fonts ./public/fonts
+COPY --chown=65534:65534 resources/views ./resources/views
+COPY --chown=65534:65534 public/atlas.svg ./public/atlas.svg
+COPY --chown=65534:65534 public/fonts ./public/fonts
 USER 65534:65534
 ENTRYPOINT ["/app/atlas-quizz"]

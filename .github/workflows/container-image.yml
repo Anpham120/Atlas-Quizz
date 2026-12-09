@@ -49,7 +49,7 @@ jobs:
                       --build-arg "ATLAS_SOURCE_ID=$SOURCE_ID" \
                       --tag "$IMAGE" .
                   docker run --rm --network none --entrypoint /bin/sh "$IMAGE" \
-                      -ec 'test -s /app/public/build/manifest.json && /app/atlas-quizz --version'
+                      -ec 'test -s /app/public/build/manifest.json && test -r /app/resources/views/app.html && test -r /app/public/atlas.svg && /app/atlas-quizz --version'
                   docker push "$IMAGE"
 
     verify:
@@ -70,7 +70,7 @@ jobs:
                   printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
                   docker pull "$IMAGE"
                   docker run --rm --network none --entrypoint /bin/sh "$IMAGE" \
-                      -ec 'test -s /app/public/build/manifest.json && /app/atlas-quizz --version'
+                      -ec 'test -s /app/public/build/manifest.json && test -r /app/resources/views/app.html && test -r /app/public/atlas.svg && /app/atlas-quizz --version'
                   docker image inspect "$IMAGE" --format '{{join .RepoDigests "\n"}}'
             - name: Verify image deployment and guarded cleanup
               env:
@@ -86,6 +86,9 @@ jobs:
                   ./atlas deploy
                   grep -Eq '^AQ_MANAGED_IMAGE=ghcr.io/.+@sha256:[a-f0-9]{64}$' .atlas-deploy/ci-ghcr/current/runtime.env
                   curl --fail --silent --show-error http://127.0.0.1:18029/readyz | jq -e '.ready == true'
+                  curl --fail --silent --show-error http://127.0.0.1:18029/admin/login -o "$RUNNER_TEMP/atlas-login.html"
+                  asset=$(python -c 'import re, sys; print(re.search(r"/build/assets/[^\s<>\x22]+\.js", open(sys.argv[1]).read()).group())' "$RUNNER_TEMP/atlas-login.html")
+                  curl --fail --silent --show-error "http://127.0.0.1:18029$asset" -o /dev/null
                   ./atlas cleanup
                   test ! -e .atlas-deploy/ci-ghcr
                   test -z "$(ss -H -ltn 'sport = :18029')"

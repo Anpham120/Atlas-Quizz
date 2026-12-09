@@ -18,6 +18,15 @@
   retries: 20
   delay: 1
 
+- name: Kiểm tra ứng dụng render được trang đăng nhập
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ atlas_app_port }}/admin/login"
+    headers:
+      Host: "{{ atlas_url | regex_replace('^https?://', '') }}"
+      X-Forwarded-Proto: "{{ 'https' if atlas_url.startswith('https://') else 'http' }}"
+    use_proxy: false
+    status_code: 200
+
 - name: Xác nhận đúng container ứng dụng đang chạy
   ansible.builtin.command:
     argv: "{{ atlas_candidate + ['ps', '--status', 'running', '--services', 'app'] }}"
