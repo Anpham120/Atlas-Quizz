@@ -1,7 +1,9 @@
 import { Head, Link } from '@inertiajs/react';
+import { Trophy } from 'lucide-react';
 import { useState } from 'react';
 import { Button, buttonVariants } from '../../components/ui/button';
 import { type Summary } from '../../features/exams/attempt-types';
+import { RankingRows, type ParticipantRank } from '../../features/exams/ranking';
 import { Content } from '../../features/questions/question-preview';
 import { keys } from '../../features/questions/types';
 import AtlasLayout from '../../layouts/atlas-layout';
@@ -26,12 +28,13 @@ interface Details {
 interface Props {
     summary: Summary;
     details: Details;
+    leaders?: ParticipantRank[];
     teacher: boolean;
 }
 
 const labels = { all: 'Tất cả', correct: 'Đúng', incorrect: 'Sai', unanswered: 'Chưa trả lời' } as const;
 
-export default function Result({ summary, details, teacher }: Props) {
+export default function Result({ summary, details, leaders, teacher }: Props) {
     const [page, setPage] = useState(details);
     const [filter, setFilter] = useState<Filter>('all');
     const [busy, setBusy] = useState(false);
@@ -86,6 +89,23 @@ export default function Result({ summary, details, teacher }: Props) {
                     {teacher ? 'Về danh sách đề' : 'Về trang chủ'}
                 </Link>
             </section>
+            {leaders && (
+                <section aria-labelledby="ranking-title" className="space-y-4 rounded-2xl border-2 bg-white p-4 sm:p-6">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                        <h2 id="ranking-title" className="flex items-center gap-2 text-xl font-bold">
+                            <Trophy size={22} className="shrink-0" aria-hidden="true" />
+                            Bảng xếp hạng
+                        </h2>
+                        <Link
+                            href={`/result/${summary.attempt_id}/leaderboard`}
+                            className={buttonVariants({ variant: 'outline' })}
+                        >
+                            Xem toàn bộ bảng xếp hạng
+                        </Link>
+                    </div>
+                    <RankingRows entries={leaders} />
+                </section>
+            )}
             <section className="space-y-4">
                 <h2 className="text-2xl font-semibold">Xem lại câu hỏi</h2>
                 <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">

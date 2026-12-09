@@ -125,6 +125,15 @@ def main():
         expect(student.get_by_text("2/2 câu đã trả lời", exact=False)).to_be_visible()
         assert_responsive(student)
         assert outsider.goto(student.url).status == 404
+        podium = student.get_by_role("region", name="Bảng xếp hạng")
+        expect(podium.get_by_text("Bạn", exact=True)).to_be_visible()
+        podium.get_by_role("link", name="Xem toàn bộ bảng xếp hạng").click()
+        student.wait_for_url("**/leaderboard")
+        expect(student.get_by_role("heading", name="Bảng xếp hạng")).to_be_visible()
+        assert_responsive(student)
+        assert outsider.goto(student.url).status == 404
+        student.get_by_role("link", name="Về kết quả").click()
+        expect(student.get_by_role("heading", name="Kết quả", exact=True)).to_be_visible()
 
         outsider.goto(link)
         outsider.get_by_role("button", name="Bắt đầu làm bài").click()

@@ -21,6 +21,7 @@ async fn teacher_results_rank_ties_per_version_and_participants_can_only_review_
     let code = exams::publish(version, 1).await?;
     let path = format!("/api/v1/public/exams/{code}/join");
     let mut ids = Vec::new();
+    let mut viewer = None;
 
     for (tag, name, finalize) in [("1a", "Lan", true), ("2a", "Mai", true), ("3a", "Hoa", false)] {
         let joined = app
@@ -67,6 +68,17 @@ async fn teacher_results_rank_ties_per_version_and_participants_can_only_review_
                 .with_cookies_from(&joined)
                 .await
                 .assert_not_found();
+            app.get(format!("/result/{id}/leaderboard"))
+                .with_cookies_from(&joined)
+                .await
+                .assert_status(409);
+            app.get(format!("/result/{}/leaderboard", ids[0]))
+                .with_cookies_from(&joined)
+                .await
+                .assert_not_found();
+        }
+        if tag == "1a" {
+            viewer = Some(joined);
         }
     }
 
@@ -120,6 +132,48 @@ async fn teacher_results_rank_ties_per_version_and_participants_can_only_review_
         .assert_inertia()
         .component("Exam/Result")
         .equals("teacher", true);
+
+    for nonce in 0x40..0x54 {
+        let joined = app
+            .post(&path)
+            .header("Idempotency-Key", format!("{nonce:02x}").repeat(32))
+            .json(json!({"participant_name":format!("Lượt thi {nonce}")}))
+            .await;
+        joined.assert_ok();
+        let id = joined.json()["id"].as_i64().unwrap();
+        app.post(format!("/api/v1/attempts/{id}/submit"))
+            .with_cookies_from(&joined)
+            .await
+            .assert_ok();
+    }
+    let viewer = viewer.unwrap();
+    let my_ranking = format!("/result/{first_id}/leaderboard");
+    app.get(&my_ranking).await.assert_not_found();
+    app.get(format!("/result/{first_id}"))
+        .with_cookies_from(&viewer)
+        .await
+        .assert_inertia()
+        .component("Exam/Result")
+        .has_count("leaders", 3)
+        .equals(
+            "leaders.0",
+            json!({"rank":1,"elapsed_seconds":12,"score":"5.00","is_viewer":true}),
+        )
+        .equals(
+            "leaders.1",
+            json!({"rank":1,"elapsed_seconds":12,"score":"5.00","is_viewer":false}),
+        )
+        .equals("leaders.2.rank", 3);
+    let full = app.get(&my_ranking).with_cookies_from(&viewer).await;
+    full.assert_ok().assert_header_contains("cache-control", "no-store");
+    let page = full.assert_inertia();
+    page.component("Exam/Leaderboard")
+        .has_count("ranking.entries", 20)
+        .each("ranking.entries", |entry| {
+            entry.missing("participant_name").missing("attempt_id").etc()
+        });
+    let next = page.prop("ranking.next").and_then(|next| next.as_i64()).unwrap();
+
     let v2 = exams::fork(version).await?;
     drafts::submit(v2).await?;
     assert_eq!(exams::publish(v2, 1).await?, code);
@@ -128,5 +182,28 @@ async fn teacher_results_rank_ties_per_version_and_participants_can_only_review_
         .await
         .assert_ok()
         .assert_json(json!({"entries":[],"next":null}));
+    let newer = app
+        .post(&path)
+        .header("Idempotency-Key", "7a".repeat(32))
+        .json(json!({"participant_name":"Thí sinh phiên bản mới"}))
+        .await;
+    newer.assert_ok();
+    let newer_id = newer.json()["id"].as_i64().unwrap();
+    app.post(format!("/api/v1/attempts/{newer_id}/submit"))
+        .with_cookies_from(&newer)
+        .await
+        .assert_ok();
+    app.get(format!("/result/{newer_id}/leaderboard"))
+        .with_cookies_from(&newer)
+        .await
+        .assert_inertia()
+        .has_count("ranking.entries", 1)
+        .equals("ranking.entries.0.is_viewer", true);
+    app.get(format!("{my_ranking}?after={next}"))
+        .with_cookies_from(&viewer)
+        .await
+        .assert_inertia()
+        .has_count("ranking.entries", 2)
+        .equals("ranking.next", json!(null));
     Ok(())
 }

@@ -5,6 +5,7 @@ use laravel::prelude::*;
 use laravel::validation::ValidRequest;
 
 use crate::actions::attempts;
+use crate::actions::results;
 
 #[laravel::input]
 #[validate(anyone)]
@@ -99,10 +100,11 @@ pub async fn result_json(Params(id): Params<i64>, request: Request) -> laravel::
 }
 
 pub async fn result(Params(id): Params<i64>, request: Request) -> laravel::Result<Page> {
-    let summary = crate::actions::results::summary(id, &token(&request, id)?).await?;
-    let details = crate::actions::results::review(id, crate::actions::results::ReviewFilter::All, None).await?;
+    let summary = results::summary(id, &token(&request, id)?).await?;
+    let details = results::review(id, results::ReviewFilter::All, None).await?;
+    let leaders = results::leaderboard_preview(&summary).await?;
     Ok(
-        inertia::render("Exam/Result", props! { summary, details, teacher => false })
+        inertia::render("Exam/Result", props! { summary, details, leaders, teacher => false })
             .with_header("Cache-Control", "private, no-store"),
     )
 }
@@ -136,7 +138,7 @@ async fn save_answer(
     )
 }
 
-fn token(request: &Request, id: i64) -> laravel::Result<String> {
+pub(super) fn token(request: &Request, id: i64) -> laravel::Result<String> {
     request
         .cookie(&attempts::cookie_name(id))
         .ok_or_else(|| laravel::abort(404))

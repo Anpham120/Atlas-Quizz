@@ -4,6 +4,8 @@ use serde::Serialize;
 #[derive(db::FromRow, Serialize)]
 pub struct ResultSummary {
     pub attempt_id: i64,
+    #[serde(skip)]
+    exam_version_id: i64,
     pub correct_count: i64,
     pub incorrect_count: i64,
     pub unanswered_count: i64,
@@ -67,6 +69,25 @@ pub struct LeaderboardRow {
 }
 
 #[derive(Serialize)]
+pub struct ParticipantRank {
+    pub rank: i64,
+    pub elapsed_seconds: i64,
+    pub score: String,
+    pub is_viewer: bool,
+}
+
+impl LeaderboardRow {
+    fn for_participant(self, attempt_id: i64) -> ParticipantRank {
+        ParticipantRank {
+            rank: self.rank,
+            elapsed_seconds: self.elapsed_seconds,
+            score: self.score,
+            is_viewer: self.attempt_id == attempt_id,
+        }
+    }
+}
+
+#[derive(Serialize)]
 pub struct CursorPage<T, C> {
     pub entries: Vec<T>,
     pub next: Option<C>,
@@ -82,7 +103,7 @@ pub(super) async fn finalized_for_token(id: i64, token: &[u8]) -> laravel::Resul
 
 async fn result_for(id: i64, token: Option<&[u8]>) -> laravel::Result<ResultSummary> {
     db::query!(
-        "SELECT r.attempt_id, r.correct_count, r.incorrect_count, r.unanswered_count, r.total_questions,
+        "SELECT r.attempt_id, r.exam_version_id, r.correct_count, r.incorrect_count, r.unanswered_count, r.total_questions,
                 r.score_10::text AS score, r.elapsed_seconds, r.status
          FROM v_attempt_results r JOIN exam_attempts a ON a.id = r.attempt_id
          WHERE r.attempt_id = {id} AND ({token}::bytea IS NULL OR a.token_hash = {token})"
@@ -133,17 +154,44 @@ pub async fn monitoring(
 }
 
 pub async fn leaderboard(version: i64, after: Option<i64>) -> laravel::Result<CursorPage<LeaderboardRow, i64>> {
-    let rows = db::query!(
+    let rows = ranked_rows(version, after, 21).await?;
+    Ok(cursor_page(rows, |row: &LeaderboardRow| row.attempt_id))
+}
+
+pub async fn leaderboard_preview(summary: &ResultSummary) -> laravel::Result<Vec<ParticipantRank>> {
+    Ok(ranked_rows(summary.exam_version_id, None, 3)
+        .await?
+        .into_iter()
+        .map(|row| row.for_participant(summary.attempt_id))
+        .collect())
+}
+
+pub async fn participant_leaderboard(
+    summary: &ResultSummary,
+    after: Option<i64>,
+) -> laravel::Result<CursorPage<ParticipantRank, i64>> {
+    let page = leaderboard(summary.exam_version_id, after).await?;
+    Ok(CursorPage {
+        entries: page
+            .entries
+            .into_iter()
+            .map(|row| row.for_participant(summary.attempt_id))
+            .collect(),
+        next: page.next,
+    })
+}
+
+async fn ranked_rows(version: i64, after: Option<i64>, limit: i64) -> laravel::Result<Vec<LeaderboardRow>> {
+    db::query!(
         "WITH ranked AS MATERIALIZED (SELECT * FROM v_exam_leaderboard WHERE exam_version_id = {version})
          SELECT r.attempt_id, r.participant_name, r.rank, r.correct_count, r.total_questions,
                 r.elapsed_seconds, r.score_10::text AS score
          FROM ranked r WHERE {after}::bigint IS NULL OR (r.rank, r.attempt_id) >
            (SELECT anchor.rank, anchor.attempt_id FROM ranked anchor WHERE anchor.attempt_id = {after})
-         ORDER BY r.rank, r.attempt_id LIMIT 21"
+         ORDER BY r.rank, r.attempt_id LIMIT {limit}"
     )
     .select_as()
-    .await?;
-    Ok(cursor_page(rows, |row: &LeaderboardRow| row.attempt_id))
+    .await
 }
 
 fn cursor_page<T, C>(mut entries: Vec<T>, cursor: impl FnOnce(&T) -> C) -> CursorPage<T, C> {
