@@ -57,10 +57,17 @@ Phase 2–7 theo thứ tự trong Master Prompt. Test tải, staging và backup/
 - [x] Đo thời gian tiến trình khởi động lại và phản hồi trang đề đầu tiên qua HTTPS staging.
 - [x] Đo nhập tám lô 25 câu khi chạy riêng và khi 100 lượt thi đang hoạt động. Đối chiếu bản nháp, receipt và kết quả trong PostgreSQL.
 - [x] Xác minh deploy và rollback binary trên staging bằng `/readyz` qua HTTPS.
-- [x] Đã kiểm chứng sao lưu hằng ngày và bản sao mã hóa ngoài VPS, sau đó gỡ bỏ ngày 09/12/2026 vì dự án chỉ chạy khi cần và không lưu đề dài hạn. Bản sao tạm của `cleanup` và `restore` vẫn dùng để chuyển dữ liệu sang VPS mới.
+- [x] Đã kiểm chứng sao lưu hằng ngày và bản sao mã hóa ngoài VPS, sau đó gỡ bỏ ngày 09/12/2026 vì dự án chỉ chạy khi cần và không lưu đề dài hạn.
 
 ## Phase 7 — Atlas Connect
 
 - [x] Adapter Streamable HTTP loopback với credential theo kết nối, phạm vi quyền và thu hồi.
 - [x] Luồng tạo nháp, kiểm tra, nhập lô và gửi duyệt bằng Python MCP SDK chính thức trên loopback.
 - [x] Tích hợp issuer OAuth 2.1 với PKCE, kiểm thử MCP SDK qua HTTPS staging và đo 100 lượt thi đồng thời với 8 lô nhập MCP.
+
+## Phase 8 — Triển khai dùng xong là xóa
+
+- [x] CI chạy trên mọi nhánh: test, build image lên GHCR, triển khai thử bằng Ansible, thu hồi, rồi gắn tag nhánh và `latest` cho `main`.
+- [x] Runbook dựng máy chủ Ubuntu 24.04 mới, ưu tiên image `latest`, build từ mã nguồn và đẩy lên GHCR khi mọi image đều lỗi.
+- [x] HTTPS tự động bằng Caddy khi có tên miền và tạo sẵn tài khoản giáo viên.
+- [x] Lệnh thu hồi không sao lưu, xóa toàn bộ container, volume, image, cấu hình và thư mục quản lý.

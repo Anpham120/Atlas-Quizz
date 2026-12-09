@@ -134,7 +134,6 @@
         loop_var: atlas_attempt_image
       vars:
         atlas_attempt_local: false
-      when: not atlas_launched
 
     - name: Build image từ mã nguồn khi mọi image registry đều lỗi
       ansible.builtin.include_tasks: build-image.yml

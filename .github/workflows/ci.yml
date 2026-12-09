@@ -192,8 +192,10 @@ jobs:
                   echo "$RUNNER_TEMP/atlas-ansible/bin" >> "$GITHUB_PATH"
             - name: Deploy the published image, then redeploy over it
               run: |
+                  set -o pipefail
                   export ATLAS_TEACHER_PASSWORD="$(openssl rand -hex 24)"
-                  ./atlas deploy
+                  ./atlas deploy | tee "$RUNNER_TEMP/deploy.log"
+                  ! grep -q 'Chuyển sang phương án tiếp theo' "$RUNNER_TEMP/deploy.log"
                   grep -Eq '^AQ_MANAGED_IMAGE=ghcr.io/.+@sha256:[a-f0-9]{64}$' .atlas-deploy/ci/current/runtime.env
                   curl --fail --silent --show-error http://127.0.0.1:18029/readyz | jq -e '.ready == true'
                   curl --fail --silent --show-error http://127.0.0.1:18029/admin/login -o "$RUNNER_TEMP/atlas-login.html"

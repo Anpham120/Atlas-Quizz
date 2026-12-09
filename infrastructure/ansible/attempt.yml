@@ -1,5 +1,6 @@
 ---
 - name: "Thử image {{ atlas_attempt_image }}"
+  when: not atlas_launched
   block:
     - name: Đặt lại trạng thái lần thử
       ansible.builtin.set_fact:
