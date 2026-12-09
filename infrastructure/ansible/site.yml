@@ -25,42 +25,44 @@
     atlas_runtime_dir: "{{ (atlas_state ~ '/current') if (atlas_current.stat.islnk | default(false)) else atlas_state }}"
     atlas_remote_lock: "{{ atlas_root }}/.atlas-deploy/.{{ atlas_instance }}.lock"
     atlas_project: "atlas-quizz-{{ (atlas_state | hash('sha256'))[:16] }}"
-    atlas_backup_dir: "{{ atlas_controller_root }}/backups"
     atlas_app_port: "{{ atlas_target_app_port | default(lookup('ansible.builtin.env', 'ATLAS_APP_PORT') | default('18025', true)) | string }}"
     atlas_db_port: "{{ atlas_target_db_port | default(lookup('ansible.builtin.env', 'ATLAS_DB_PORT') | default('55433', true)) | string }}"
     atlas_url: "{{ atlas_target_url | default(lookup('ansible.builtin.env', 'ATLAS_APP_URL') | default('http://127.0.0.1:' ~ atlas_app_port, true)) }}"
+    atlas_public_host: "{{ atlas_url | regex_replace('^https://', '') if atlas_url.startswith('https://') else '' }}"
     atlas_compose_base: [docker, compose, --project-name, "{{ atlas_project }}", --project-directory, "{{ atlas_state }}"]
     atlas_compose: "{{ atlas_compose_base + ['--file', atlas_runtime_dir ~ '/compose.yml', '--env-file', atlas_runtime_dir ~ '/runtime.env'] }}"
     atlas_candidate: "{{ atlas_compose_base + ['--file', atlas_candidate_dir.path ~ '/compose.yml', '--env-file', atlas_candidate_dir.path ~ '/runtime.env'] }}"
-    atlas_snapshot_script: "{{ (atlas_workspace.path ~ '/snapshot.py') if atlas_remote else (playbook_dir ~ '/snapshot.py') }}"
-    atlas_pg_backup_script: "{{ (atlas_workspace.path ~ '/backup.sh') if atlas_remote else (playbook_dir ~ '/../postgres/backup.sh') }}"
-    atlas_release_override: "{{ atlas_release_bundle | default(lookup('ansible.builtin.env', 'ATLAS_RELEASE_BUNDLE')) }}"
-    atlas_controller_bundle: "{{ (atlas_controller_root, atlas_release_override | default('.atlas-artifacts/atlas-quizz-linux.tar.gz', true) | expanduser) | path_join }}"
-    atlas_snapshot_request: "{{ atlas_snapshot_file | default(lookup('ansible.builtin.env', 'ATLAS_SNAPSHOT')) }}"
-    atlas_controller_snapshot: "{{ (atlas_controller_root, atlas_snapshot_request | expanduser) | path_join }}"
-    atlas_compile_jobs: "{{ atlas_build_jobs | default(2) | string }}"
-    atlas_registry_repo: "{{ atlas_image_repository | default('ghcr.io/anpham120/atlas-quizz') }}"
+    atlas_activate_script: "{{ (atlas_workspace.path ~ '/activate.py') if atlas_remote else (playbook_dir ~ '/activate.py') }}"
+    atlas_helper_python: "{{ 'python3' if atlas_remote else ansible_playbook_python }}"
+    atlas_postgres_image: postgres:17.12
+    atlas_proxy_image: caddy:2.11.9
+    atlas_compile_jobs: "{{ atlas_build_jobs | default(lookup('ansible.builtin.env', 'ATLAS_BUILD_JOBS') | default('2', true)) | string }}"
+    atlas_registry_repo: "{{ atlas_image_repository | default(lookup('ansible.builtin.env', 'ATLAS_IMAGE_REPOSITORY') | default('ghcr.io/anpham120/atlas-quizz', true)) }}"
+    atlas_requested_image: "{{ atlas_image | default(lookup('ansible.builtin.env', 'ATLAS_IMAGE') | default(atlas_registry_repo ~ ':' ~ (atlas_image_tag | default('latest')), true)) }}"
     atlas_ghcr_user: "{{ lookup('ansible.builtin.env', 'ATLAS_GHCR_USER') | default('Anpham120', true) }}"
     atlas_ghcr_token: "{{ lookup('ansible.builtin.env', 'ATLAS_GHCR_TOKEN') }}"
+    atlas_registry_auth: "{{ atlas_registry_repo.startswith('ghcr.io/') and (atlas_ghcr_token | length > 0) }}"
+    atlas_registry_cli: "{{ ['docker', '--config', atlas_workspace.path ~ '/registry'] if atlas_registry_auth else ['docker'] }}"
+    atlas_teacher_name: "{{ atlas_teacher_user | default(lookup('ansible.builtin.env', 'ATLAS_TEACHER_USER')) }}"
+    atlas_teacher_secret: "{{ lookup('ansible.builtin.env', 'ATLAS_TEACHER_PASSWORD') }}"
     atlas_oauth_issuer: "{{ atlas_target_oauth_issuer | default('') }}"
     atlas_oauth_introspection: "{{ atlas_target_oauth_introspection | default('') }}"
     atlas_oauth_secret: "{{ lookup('ansible.builtin.env', 'ATLAS_MCP_INTROSPECTION_SECRET') if atlas_oauth_issuer | length > 0 else '' }}"
-    atlas_registry_auth: "{{ atlas_registry_repo.startswith('ghcr.io/') and (atlas_ghcr_token | length > 0) }}"
-    atlas_registry_cli: "{{ ['docker', '--config', atlas_workspace.path ~ '/registry'] if atlas_registry_auth else ['docker'] }}"
   tasks:
     - name: Kiểm tra lệnh và phạm vi quản lý
       ansible.builtin.assert:
         that:
           - ansible_play_hosts_all | length == 1
-          - atlas_operation in ['deploy', 'restore', 'teacher', 'backup', 'publish', 'cleanup']
+          - atlas_operation in ['deploy', 'teacher', 'cleanup']
           - atlas_root.startswith('/') and atlas_root != '/'
           - atlas_instance is match('^[a-z][a-z0-9-]{0,24}$')
           - atlas_registry_repo is match('^[a-z0-9][a-z0-9.:-]*(/[a-z0-9._-]+)+$')
+        fail_msg: Lệnh hợp lệ gồm deploy, teacher và cleanup.
         quiet: true
 
     - name: Chuẩn bị Ubuntu qua SSH
       ansible.builtin.include_tasks: provision.yml
-      when: atlas_remote and atlas_operation in ['deploy', 'restore']
+      when: atlas_remote and atlas_operation == 'deploy'
 
     - name: Kiểm tra trạng thái instance
       ansible.builtin.stat:
@@ -72,16 +74,26 @@
       ansible.builtin.assert:
         that:
           - not atlas_existing.stat.exists or (atlas_existing.stat.isdir and not atlas_existing.stat.islnk)
-          - atlas_existing.stat.exists or atlas_operation not in ['backup', 'teacher', 'publish']
+          - atlas_existing.stat.exists or atlas_operation != 'teacher'
+        fail_msg: Instance chưa được triển khai hoặc thư mục quản lý không hợp lệ.
         quiet: true
 
-    - name: Xác định instance cần xử lý
-      ansible.builtin.set_fact:
-        atlas_should_operate: "{{ atlas_operation != 'cleanup' or atlas_existing.stat.exists }}"
+    - name: Kiểm tra Docker trên máy đích
+      ansible.builtin.command:
+        argv: [docker, compose, version]
+      register: atlas_docker
+      changed_when: false
+      failed_when: atlas_docker.rc != 0 and atlas_operation != 'cleanup'
 
     - name: Chạy các bước cho instance
-      when: atlas_should_operate
       block:
+        - name: Tạo thư mục khóa trên VPS
+          ansible.builtin.file:
+            path: "{{ atlas_root }}/.atlas-deploy"
+            state: directory
+            mode: '0700'
+          when: atlas_remote
+
         - name: Khóa thao tác trên VPS
           ansible.builtin.command:
             argv: [mkdir, -m, '0700', --, "{{ atlas_remote_lock }}"]
@@ -92,23 +104,7 @@
           ansible.builtin.stat:
             path: "{{ atlas_state }}"
             follow: false
-          register: atlas_locked_state
-          when: atlas_remote
-
-        - name: Dùng trạng thái vừa xác minh cho lệnh từ xa
-          ansible.builtin.set_fact:
-            atlas_existing: "{{ atlas_locked_state }}"
-          when: atlas_remote
-
-        - name: Xác nhận thư mục sau khi khóa
-          ansible.builtin.assert:
-            that: not atlas_existing.stat.exists or (atlas_existing.stat.isdir and not atlas_existing.stat.islnk)
-            quiet: true
-
-        - name: Kiểm tra Docker Compose
-          ansible.builtin.command:
-            argv: [docker, compose, version]
-          changed_when: false
+          register: atlas_existing
 
         - name: Xác định cấu hình đang hoạt động
           ansible.builtin.stat:
@@ -122,52 +118,59 @@
             prefix: atlas-transfer-
           register: atlas_workspace
           become: false
+          when: atlas_operation != 'cleanup'
 
-        - name: Đăng nhập GHCR cho thao tác registry
+        - name: Đăng nhập GHCR để đẩy image build dự phòng
           ansible.builtin.include_tasks: registry-login.yml
-          when: atlas_registry_auth and atlas_operation in ['deploy', 'restore', 'publish', 'cleanup']
+          when: atlas_registry_auth and atlas_operation == 'deploy'
 
-        - name: Chuyển công cụ phục hồi và sao lưu lên VPS
+        - name: Chuyển công cụ chuyển cấu hình lên VPS
           ansible.builtin.copy:
-            src: "{{ item.src }}"
-            dest: "{{ atlas_workspace.path }}/{{ item.name }}"
+            src: activate.py
+            dest: "{{ atlas_workspace.path }}/activate.py"
             mode: '0600'
           become: false
-          loop:
-            - src: "{{ playbook_dir }}/snapshot.py"
-              name: snapshot.py
-            - src: "{{ playbook_dir }}/../postgres/backup.sh"
-              name: backup.sh
-          when: atlas_remote and atlas_operation != 'teacher'
+          when: atlas_remote and atlas_operation == 'deploy'
 
         - name: Chạy quy trình triển khai
           ansible.builtin.include_tasks: deploy.yml
-          when: atlas_operation in ['deploy', 'restore']
+          when: atlas_operation == 'deploy'
 
         - name: Tạo tài khoản giáo viên
           ansible.builtin.include_tasks: teacher.yml
+          vars:
+            atlas_teacher_compose: "{{ atlas_compose }}"
+            atlas_teacher_prompt: true
           when: atlas_operation == 'teacher'
 
-        - name: Tạo bản sao lưu
-          ansible.builtin.include_tasks: backup.yml
-          when: atlas_operation == 'backup'
-
-        - name: Đưa image đang chạy lên registry
-          ansible.builtin.include_tasks: publish.yml
-          when: atlas_operation == 'publish'
-
-        - name: Dọn bản Atlas Quizz được quản lý
+        - name: Thu hồi toàn bộ tài nguyên của instance
           ansible.builtin.include_tasks: cleanup.yml
-          when: atlas_operation == 'cleanup' and atlas_existing.stat.exists
+          when: atlas_operation == 'cleanup'
 
       always:
         - name: Xóa tệp truyền tạm trên VPS
           ansible.builtin.file:
             path: "{{ atlas_workspace.path }}"
             state: absent
+          become: false
           when: atlas_workspace.path is defined
 
         - name: Mở khóa thao tác trên VPS
-          ansible.builtin.command:
-            argv: [rmdir, --, "{{ atlas_remote_lock }}"]
-          when: atlas_locked is defined and atlas_locked.rc | default(1) == 0
+          ansible.builtin.file:
+            path: "{{ atlas_remote_lock }}"
+            state: absent
+          when: atlas_locked.rc | default(1) == 0
+
+    - name: Tìm instance khác trong thư mục quản lý
+      ansible.builtin.find:
+        paths: "{{ atlas_root }}/.atlas-deploy"
+        file_type: any
+        hidden: true
+      register: atlas_remaining
+      when: atlas_remote and atlas_operation == 'cleanup'
+
+    - name: Xóa thư mục quản lý khi không còn instance nào
+      ansible.builtin.file:
+        path: "{{ atlas_root }}"
+        state: absent
+      when: atlas_remote and atlas_operation == 'cleanup' and atlas_remaining.matched | default(1) == 0

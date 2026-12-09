@@ -1,0 +1,14 @@
+---
+- name: Đẩy image build từ mã nguồn lên GHCR
+  ansible.builtin.command:
+    argv: "{{ atlas_registry_cli + ['push', atlas_fallback_image] }}"
+  register: atlas_push
+  failed_when: false
+  when: atlas_registry_auth and atlas_registry_login.rc | default(1) == 0
+
+- name: Báo kết quả đẩy image
+  ansible.builtin.debug:
+    msg: >-
+      {{ ('Đã đẩy ' ~ atlas_fallback_image ~ ' lên GHCR. Lần triển khai sau sẽ dùng lại image này.')
+         if atlas_push.rc | default(1) == 0 else
+         ('Chưa đẩy được image lên GHCR. Đặt ATLAS_GHCR_TOKEN có quyền write:packages trên máy điều khiển để lưu bản build cho lần sau.') }}

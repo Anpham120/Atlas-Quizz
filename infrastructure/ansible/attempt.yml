@@ -1,0 +1,104 @@
+---
+- name: "Thử image {{ atlas_attempt_image }}"
+  block:
+    - name: Đặt lại trạng thái lần thử
+      ansible.builtin.set_fact:
+        atlas_db_touched: false
+
+    - name: Tải image từ registry
+      ansible.builtin.include_tasks: pull-image.yml
+      vars:
+        atlas_pull_target: "{{ atlas_attempt_image }}"
+      when: not atlas_attempt_local
+
+    - name: Đọc định danh image build tại máy đích
+      ansible.builtin.command:
+        argv: [docker, image, inspect, --format, "{{ '{{.Id}}' }}", "{{ atlas_attempt_image }}"]
+      register: atlas_local_inspect
+      changed_when: false
+      when: atlas_attempt_local
+
+    - name: Chọn image cho lần thử
+      ansible.builtin.set_fact:
+        atlas_app_image: "{{ atlas_attempt_image if atlas_attempt_local else atlas_resolved_image }}"
+        atlas_try_id: "{{ atlas_local_inspect.stdout if atlas_attempt_local else atlas_resolved_id }}"
+
+    - name: Bỏ qua image vừa lỗi ở lần thử trước
+      ansible.builtin.assert:
+        that: atlas_try_id not in atlas_failed_ids
+        fail_msg: Image này đã lỗi ở lần thử trước.
+        quiet: true
+
+    - name: Kiểm tra binary và giao diện trong image
+      ansible.builtin.include_tasks: image-probe.yml
+      vars:
+        atlas_probe_image: "{{ atlas_app_image }}"
+
+    - name: Đọc quyền database đi kèm image
+      ansible.builtin.command:
+        argv: [docker, run, --rm, --pull=never, --network, none, --entrypoint, /bin/cat, "{{ atlas_app_image }}", /app/database/grants.sql]
+      register: atlas_grants
+      changed_when: false
+
+    - name: Ghi cấu hình candidate
+      ansible.builtin.include_tasks: candidate-env.yml
+
+    - name: Khởi động PostgreSQL
+      ansible.builtin.command:
+        argv: "{{ atlas_candidate + ['up', '--detach', '--wait', '--wait-timeout', '90', 'postgres'] }}"
+      register: atlas_postgres_up
+      changed_when: "'Created' in atlas_postgres_up.stderr or 'Started' in atlas_postgres_up.stderr"
+
+    - name: Đánh dấu database đã được dùng
+      ansible.builtin.set_fact:
+        atlas_db_touched: true
+
+    - name: Chạy migration
+      ansible.builtin.command:
+        argv: "{{ atlas_candidate + ['run', '--rm', '-T', '--no-deps', 'migrate', 'migrate', '--force'] }}"
+      register: atlas_migrations
+      changed_when: "'No pending migrations' not in (atlas_migrations.stdout ~ atlas_migrations.stderr)"
+
+    - name: Cấp quyền tối thiểu cho kết nối ứng dụng
+      ansible.builtin.command:
+        argv: "{{ atlas_candidate + ['exec', '-T', '--user', 'postgres', 'postgres', 'psql', '-X', '-q', '-U', 'postgres', '-d', 'atlas_quizz', '-v', 'ON_ERROR_STOP=1'] }}"
+        stdin: "{{ atlas_grants.stdout }}"
+      changed_when: false
+
+    - name: Khởi động và kiểm tra ứng dụng
+      ansible.builtin.include_tasks: start-app.yml
+
+    - name: Mở HTTPS và dọn dịch vụ không còn khai báo
+      ansible.builtin.command:
+        argv: "{{ atlas_candidate + ['up', '--detach', '--wait', '--wait-timeout', '60', '--remove-orphans'] }}"
+      changed_when: true
+
+    - name: Ghi nhận image đã chạy
+      ansible.builtin.set_fact:
+        atlas_launched: true
+
+  rescue:
+    - name: Ghi lại image lỗi
+      ansible.builtin.set_fact:
+        atlas_failed_ids: "{{ atlas_failed_ids + [atlas_try_id] if atlas_try_id is defined and atlas_try_id else atlas_failed_ids }}"
+
+    - name: Báo lần thử không thành công
+      ansible.builtin.debug:
+        msg: "Image {{ atlas_attempt_image }} lỗi ở bước: {{ ansible_failed_task.name }}. Chuyển sang phương án tiếp theo."
+
+    - name: Giữ dữ liệu của instance đang chạy
+      ansible.builtin.fail:
+        msg: >-
+          Image mới đã chạy migration nhưng không khởi động được trên instance đang có dữ liệu.
+          Cấu hình cũ sẽ được khôi phục. Chạy cleanup rồi deploy lại để khởi tạo từ đầu.
+      when: atlas_existing.stat.exists and atlas_db_touched
+
+    - name: Xóa container và database của lần thử
+      ansible.builtin.command:
+        argv: "{{ atlas_candidate + ['down', '--volumes', '--remove-orphans'] }}"
+      when: atlas_db_touched
+
+  always:
+    - name: Xóa định danh tạm của lần thử
+      ansible.builtin.set_fact:
+        atlas_try_id: ''

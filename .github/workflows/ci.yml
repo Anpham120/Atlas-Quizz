@@ -2,11 +2,24 @@ name: CI
 
 on:
     push:
-        branches: [main]
-    pull_request:
+        branches: ['**']
+        paths-ignore: ['**.md', 'docs/**']
+    workflow_dispatch:
+        inputs:
+            fallback:
+                type: boolean
+                description: Kiểm tra thêm nhánh build image từ mã nguồn
+                default: false
 
 permissions:
     contents: read
+
+concurrency:
+    group: ci-${{ github.ref }}
+    cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+    IMAGE_REPOSITORY: ghcr.io/anpham120/atlas-quizz
 
 jobs:
     rust:
@@ -86,13 +99,6 @@ jobs:
                   curl --fail --silent --show-error --retry 20 --retry-all-errors --retry-delay 1 "$APP_URL/readyz"
                   python tests/browser_smoke.py
                   python tests/mcp_smoke.py
-            - name: Package Linux release
-              run: tar -czf "$RUNNER_TEMP/atlas-quizz-linux.tar.gz" -C target/release atlas-quizz -C "$GITHUB_WORKSPACE" resources/views public/build public/atlas.svg public/fonts
-            - uses: actions/upload-artifact@v4
-              with:
-                  name: atlas-quizz-linux
-                  path: ${{ runner.temp }}/atlas-quizz-linux.tar.gz
-                  if-no-files-found: error
 
     frontend:
         runs-on: ubuntu-latest
@@ -112,3 +118,152 @@ jobs:
                   name: frontend-build
                   path: public/build
                   if-no-files-found: error
+
+    image:
+        runs-on: ubuntu-24.04
+        needs: rust
+        permissions:
+            contents: read
+            packages: write
+        outputs:
+            image: ${{ steps.source.outputs.image }}
+            branch_tag: ${{ steps.source.outputs.branch_tag }}
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  persist-credentials: false
+            - name: Resolve image tags
+              id: source
+              run: |
+                  source_id=$(python3 infrastructure/docker/source.py "$GITHUB_SHA")
+                  branch=$(printf '%s' "${GITHUB_REF_NAME,,}" | tr -c 'a-z0-9_.-' '-' | cut -c1-100)
+                  {
+                      printf 'source_id=%s\n' "$source_id"
+                      printf 'image=%s:src-%s\n' "$IMAGE_REPOSITORY" "$source_id"
+                      printf 'branch_tag=branch-%s\n' "$branch"
+                  } >> "$GITHUB_OUTPUT"
+            - name: Sign in to GHCR
+              env:
+                  GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+              run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+            - name: Check for an image of the same source
+              id: existing
+              env:
+                  IMAGE: ${{ steps.source.outputs.image }}
+              run: |
+                  if docker buildx imagetools inspect "$IMAGE" >/dev/null 2>&1; then
+                      echo "found=true" >> "$GITHUB_OUTPUT"
+                  fi
+            - uses: docker/setup-buildx-action@v3
+              if: steps.existing.outputs.found != 'true'
+            - name: Build and publish the Atlas image
+              if: steps.existing.outputs.found != 'true'
+              uses: docker/build-push-action@v6
+              with:
+                  context: .
+                  file: infrastructure/docker/Dockerfile
+                  build-args: |
+                      VCS_REF=${{ github.sha }}
+                      ATLAS_SOURCE_ID=${{ steps.source.outputs.source_id }}
+                      BUILD_JOBS=4
+                  tags: ${{ steps.source.outputs.image }}
+                  push: true
+                  provenance: false
+                  cache-from: type=gha
+                  cache-to: type=gha,mode=max
+
+    deploy:
+        runs-on: ubuntu-24.04
+        needs: image
+        env:
+            ATLAS_INSTANCE: ci
+            ATLAS_APP_PORT: '18029'
+            ATLAS_DB_PORT: '55439'
+            ATLAS_IMAGE: ${{ needs.image.outputs.image }}
+            ATLAS_TEACHER_USER: ci-teacher
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  persist-credentials: false
+            - name: Install Ansible
+              run: |
+                  python3 -m venv "$RUNNER_TEMP/atlas-ansible"
+                  "$RUNNER_TEMP/atlas-ansible/bin/pip" install ansible-core==2.20.12 pexpect==4.9.0
+                  echo "$RUNNER_TEMP/atlas-ansible/bin" >> "$GITHUB_PATH"
+            - name: Deploy the published image, then redeploy over it
+              run: |
+                  export ATLAS_TEACHER_PASSWORD="$(openssl rand -hex 24)"
+                  ./atlas deploy
+                  grep -Eq '^AQ_MANAGED_IMAGE=ghcr.io/.+@sha256:[a-f0-9]{64}$' .atlas-deploy/ci/current/runtime.env
+                  curl --fail --silent --show-error http://127.0.0.1:18029/readyz | jq -e '.ready == true'
+                  curl --fail --silent --show-error http://127.0.0.1:18029/admin/login -o "$RUNNER_TEMP/atlas-login.html"
+                  asset=$(python3 -c 'import re, sys; print(re.search(r"/build/assets/[^\s<>\x22]+\.js", open(sys.argv[1]).read()).group())' "$RUNNER_TEMP/atlas-login.html")
+                  curl --fail --silent --show-error "http://127.0.0.1:18029$asset" -o /dev/null
+                  ./atlas deploy
+                  curl --fail --silent --show-error http://127.0.0.1:18029/readyz | jq -e '.ready == true'
+            - name: Confirm the teacher account was created
+              run: |
+                  state="$PWD/.atlas-deploy/ci"
+                  project="atlas-quizz-$(printf '%s' "$state" | sha256sum | cut -c1-16)"
+                  count=$(docker compose --project-name "$project" --project-directory "$state" \
+                      --env-file "$state/current/runtime.env" -f "$state/current/compose.yml" \
+                      exec -T --user postgres postgres psql -XqAt -U postgres -d atlas_quizz -c 'SELECT count(*) FROM admin_accounts')
+                  test "$count" = 1
+            - name: Tear down and confirm nothing is left
+              run: |
+                  state="$PWD/.atlas-deploy/ci"
+                  project="atlas-quizz-$(printf '%s' "$state" | sha256sum | cut -c1-16)"
+                  ./atlas cleanup
+                  test ! -e "$state"
+                  for kind in container volume network; do
+                      test -z "$(docker $kind ls --quiet --filter "label=com.docker.compose.project=$project")"
+                  done
+                  test -z "$(docker image ls --quiet "$IMAGE_REPOSITORY")"
+                  test -z "$(ss -H -ltn 'sport = :18029')"
+                  ./atlas cleanup
+
+    fallback:
+        if: github.event_name == 'workflow_dispatch' && inputs.fallback
+        runs-on: ubuntu-24.04
+        needs: rust
+        env:
+            ATLAS_INSTANCE: fallback
+            ATLAS_APP_PORT: '18031'
+            ATLAS_DB_PORT: '55441'
+            ATLAS_IMAGE_REPOSITORY: ghcr.io/anpham120/atlas-quizz-unpublished
+            ATLAS_BUILD_JOBS: '4'
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  persist-credentials: false
+            - name: Install Ansible
+              run: |
+                  python3 -m venv "$RUNNER_TEMP/atlas-ansible"
+                  "$RUNNER_TEMP/atlas-ansible/bin/pip" install ansible-core==2.20.12
+                  echo "$RUNNER_TEMP/atlas-ansible/bin" >> "$GITHUB_PATH"
+            - name: Build from source when no registry image exists
+              run: |
+                  ./atlas deploy
+                  grep -Eq '^AQ_MANAGED_IMAGE=ghcr.io/anpham120/atlas-quizz-unpublished:src-[0-9a-f]{64}-amd64$' .atlas-deploy/fallback/current/runtime.env
+                  curl --fail --silent --show-error http://127.0.0.1:18031/readyz | jq -e '.ready == true'
+                  ./atlas cleanup
+                  test -z "$(docker image ls --quiet ghcr.io/anpham120/atlas-quizz-unpublished)"
+
+    promote:
+        runs-on: ubuntu-24.04
+        needs: [image, deploy]
+        permissions:
+            packages: write
+        steps:
+            - name: Sign in to GHCR
+              env:
+                  GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+              run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+            - name: Tag the verified image for this branch
+              env:
+                  IMAGE: ${{ needs.image.outputs.image }}
+                  BRANCH_TAG: ${{ needs.image.outputs.branch_tag }}
+              run: |
+                  tags=(--tag "$IMAGE_REPOSITORY:$BRANCH_TAG")
+                  if [[ $GITHUB_REF == refs/heads/main ]]; then tags+=(--tag "$IMAGE_REPOSITORY:latest"); fi
+                  docker buildx imagetools create "${tags[@]}" "$IMAGE"
