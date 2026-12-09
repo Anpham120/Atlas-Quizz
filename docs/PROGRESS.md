@@ -208,6 +208,7 @@ Các tình huống riêng trên cùng release `6148e12` đều đạt ngưỡng 
 
 - GitHub Actions đã build và xuất bản image Linux amd64 tại `ghcr.io/anpham120/atlas-quizz@sha256:bcd262c360b4ce9d50a1e195d2325dd71fe29df694cb3fef8ffddbeab67ec539`. Runner khác tải image theo tag nguồn, xác nhận digest, Vite manifest và binary thực thi được. [Lần xuất bản đầu](https://github.com/Anpham120/Atlas-Quizz/actions/runs/48291309754)
 - Ansible ưu tiên kéo và thử image registry. Khi cần, runbook build image từ gói Git với builder tạm. Cấu hình đang vận hành được chọn bằng một symlink thay thế nguyên tử, phục vụ rollback nếu candidate chưa sẵn sàng. `cleanup` đối chiếu ID của container với image tải lại từ registry trước khi dừng ứng dụng. Bản sao cuối chứa digest để phục hồi đúng image. [Hướng dẫn sử dụng GHCR](../README.md#image-trên-ghcr)
+- GitHub Actions chạy `./atlas deploy` với quyền đọc GHCR trên runner kiểm thử. Cấu hình Compose dùng digest đã tải, `/readyz` trả `200`, `cleanup` tải lại image trước khi sao lưu, và cổng ứng dụng được giải phóng. [Lần kiểm chứng luồng GHCR và cleanup](https://github.com/Anpham120/Atlas-Quizz/actions/runs/48292611237)
 
 ## Phase 7 — Atlas Connect thử nghiệm cục bộ
 

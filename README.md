@@ -120,7 +120,7 @@ ansible-playbook -i infrastructure/ansible/inventory.local.yml infrastructure/an
 
 Runbook tự cài Python nếu thiếu, Docker Engine, Compose v2 và công cụ tạo tài khoản giáo viên qua SSH. VPS kéo image đã xuất bản từ GHCR. Khi cần build dự phòng, runbook chuyển các tệp build từ commit đang checkout hoặc gói `atlas_release_bundle` đã chỉ định. Ứng dụng chạy từ image trong cả hai trường hợp. Sau đó runbook khởi động PostgreSQL, chạy migration và kiểm tra `/readyz`. Thêm `--ask-become-pass` nếu `sudo` yêu cầu mật khẩu. [Gói Docker trên Ubuntu 24.04](https://packages.ubuntu.com/search?keywords=docker&suite=noble)
 
-VPS tải image và dependency build trong lần đầu. Dùng `atlas_build_jobs` trong inventory để giới hạn số tác vụ biên dịch Rust đồng thời.
+Khi build dự phòng, runbook cài Docker Buildx trên VPS nếu thiếu. Dùng `atlas_build_jobs` trong inventory để giới hạn số tác vụ biên dịch Rust đồng thời.
 
 Mặc định truy cập bằng SSH tunnel. Thay cổng, khóa và tên máy bằng thông tin trong inventory.
 

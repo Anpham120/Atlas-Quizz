@@ -6,6 +6,11 @@
       vars:
         atlas_pull_target: "{{ atlas_requested_image }}"
 
+    - name: Xác nhận tag nguồn thuộc đúng bản đang triển khai
+      ansible.builtin.assert:
+        that: atlas_requested_image != atlas_registry_repo ~ ':src-' ~ atlas_source_id or atlas_resolved_source == atlas_source_id
+        quiet: true
+
     - name: Chọn image đã xuất bản
       ansible.builtin.set_fact:
         atlas_app_image: "{{ atlas_resolved_image }}"
