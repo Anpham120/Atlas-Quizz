@@ -63,6 +63,23 @@ Build bằng cargo build --locked --release và npm ci && npm run build. Chạy 
 
 Chạy `atlas-quizz migrate --force` với role migration trước khi khởi động binary mới. Dùng role runtime riêng theo [quyền PostgreSQL](docs/ARCHITECTURE.md#database-và-vận-hành). Với Nginx trên cùng máy, dùng [cấu hình proxy](infrastructure/nginx/atlas-quizz.conf) trong virtual host HTTPS và bật `ATLAS_TRUST_LOCAL_PROXY=true`. `ATLAS_LOCAL_METRICS=true` bật `/metrics` cho scrape qua loopback. Kết quả kiểm tra nằm trong [báo cáo tiến độ](docs/PROGRESS.md).
 
+## Sao lưu PostgreSQL trên staging
+
+Timer systemd chạy hằng ngày từ 20:00 đến 20:15 UTC. Mỗi lần chạy lưu một thư mục mới trong `/var/backups/atlas-quizz-staging`, gồm dump định dạng custom và checksum SHA-256. Thư mục có quyền `0700` và các file có quyền `0600`. [Script sao lưu](infrastructure/postgres/backup.sh)
+
+```bash
+sudo install -D -m 0700 infrastructure/postgres/backup.sh /usr/local/libexec/atlas-quizz-postgres-backup
+sudo install -m 0644 infrastructure/systemd/atlas-quizz-staging-backup.{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now atlas-quizz-staging-backup.timer
+sudo systemctl start atlas-quizz-staging-backup.service
+sudo journalctl -u atlas-quizz-staging-backup.service -n 10 --no-pager
+```
+
+Để diễn tập phục hồi, chọn thư mục snapshot đã tạo và tạo một database trống trên một instance PostgreSQL riêng. Kiểm checksum bằng `sha256sum --check database.dump.sha256` trong thư mục snapshot, sau đó phục hồi bằng `pg_restore --single-transaction --no-owner --no-privileges --dbname=atlas_quizz_drill database.dump`. Đối chiếu đề, lượt thi, đáp án và view điểm trước khi sử dụng bản phục hồi. Giữ APP_KEY và cấu hình cấp quyền của môi trường trong kho bí mật riêng để phục hồi ứng dụng. [Tài liệu pg_dump](https://www.postgresql.org/docs/17/app-pgdump.html) · [Tài liệu pg_restore](https://www.postgresql.org/docs/17/app-pgrestore.html)
+
+Snapshot hiện nằm trên VPS. Mốc lưu bản sao ngoài VPS cần một đích lưu trữ riêng và quy tắc giữ bản sao.
+
 ## Kiểm thử tải trên staging
 
 Xuất bản một đề fixture có ít nhất sáu câu, đặt đáp án đúng ở B trong các câu đầu dùng cho fixture và dùng chế độ phản hồi tức thì cho lượt kiểm tra xác nhận. Chạy từ máy phát tải độc lập với VPS, với URL HTTPS staging đã được cấp phép và short code của đề fixture.

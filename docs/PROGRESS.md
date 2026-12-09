@@ -157,6 +157,12 @@ Mỗi lần chạy đạt 3.500 kiểm tra và có 0 lỗi trên 2.400 request. 
 - Timer `atlas-quizz-certbot.timer` gia hạn cả chứng chỉ tên miền và chứng chỉ IP. Kiểm tra mô phỏng gia hạn chứng chỉ tên miền bằng `certbot renew --dry-run` đã qua.
 - Nginx phục vụ các asset Vite có tên chứa mã băm trong `/build/assets/` với cache trình duyệt dài hạn. Kiểm tra qua HTTPS xác nhận trang chủ, asset và `/readyz` trả 200. Smoke k6 một người trên đề mẫu đạt 34/34 kiểm tra và 0 lỗi trên 24 request. PostgreSQL ghi nhận một lượt chốt, một receipt, sáu đáp án xác nhận và điểm 6/10.
 
+### Sao lưu tự động và diễn tập phục hồi
+
+- Cài script `infrastructure/postgres/backup.sh` và timer `atlas-quizz-staging-backup.timer` trên VPS. Lịch hằng ngày trong khoảng 20:00–20:15 UTC. Snapshot xuất hiện sau khi `pg_dump`, kiểm TOC và ghi checksum hoàn tất. Kiểm thử bằng tên database không tồn tại trả lỗi và thư mục đích không có snapshot. [Tài liệu pg_dump](https://www.postgresql.org/docs/17/app-pgdump.html)
+- Lần chạy systemd đầu tiên tạo dump 724.514 byte với quyền `0600`. `sha256sum --check` thành công. Dùng một container PostgreSQL 17.12 cô lập mạng để khôi phục trong database mới. Nội dung của các bảng đề, phiên bản, câu hỏi, lựa chọn, lượt thi, đáp án, receipt và view điểm có cùng SHA-256 với nguồn. Giữ đủ 630 câu hỏi, 2.432 lượt thi, 14.555 đáp án và 2.426 kết quả. Thời gian khởi động container và khôi phục là 6,8 giây. [Tài liệu pg_restore](https://www.postgresql.org/docs/17/app-pgrestore.html)
+- Timer đang bật. Kho sao lưu hiện ở `/var/backups/atlas-quizz-staging` trên VPS. Mốc phục hồi từ bản sao ngoài VPS vẫn mở.
+
 ## Phase 7 — Atlas Connect thử nghiệm cục bộ
 
 - Thêm adapter rmcp 3.12.1 trong `src/integrations/mcp/`, dịch vụ credential `src/actions/connections.rs`, migration `create_mcp_credentials`, handler quản trị, trang `Admin/Connect.tsx` và `tests/mcp_smoke.py`. Bảy tool phục vụ schema, parser, draft, batch, kiểm tra và hàng chờ duyệt. Credential có phạm vi, ngày hết hạn, quota và thu hồi. Tool dùng chung parser và dịch vụ draft với web.
