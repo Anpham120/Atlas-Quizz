@@ -63,6 +63,24 @@ Build bằng cargo build --locked --release và npm ci && npm run build. Chạy 
 
 Chạy `atlas-quizz migrate --force` với role migration trước khi khởi động binary mới. Dùng role runtime riêng theo [quyền PostgreSQL](docs/ARCHITECTURE.md#database-và-vận-hành). Với Nginx trên cùng máy, dùng [cấu hình proxy](infrastructure/nginx/atlas-quizz.conf) trong virtual host HTTPS và bật `ATLAS_TRUST_LOCAL_PROXY=true`. `ATLAS_LOCAL_METRICS=true` bật `/metrics` cho scrape qua loopback. Kết quả kiểm tra nằm trong [báo cáo tiến độ](docs/PROGRESS.md).
 
+## Tài khoản giáo viên trên staging
+
+Mở [Quản trị Atlas Quizz](https://quizz.atlasplatform12.tech/admin) và đăng nhập bằng tài khoản giáo viên. Môi trường staging hiện dùng tên đăng nhập `atlas-stage-teacher`.
+
+Người vận hành có quyền `sudo` trên VPS có thể đặt lại mật khẩu từ terminal. Lệnh hỏi mật khẩu hai lần bằng chế độ nhập ẩn và thu hồi các phiên giáo viên đang đăng nhập. Dữ liệu đề và lượt thi được giữ nguyên.
+
+```bash
+sudo bash -c '
+    set -e
+    cd /opt/atlas-quizz-staging/current
+    set -a
+    . /etc/atlas-quizz-staging/service.env
+    set +a
+    export DATABASE_URL="$(cat /etc/atlas-quizz-staging/migration-url)"
+    exec ./atlas-quizz atlas:teacher-password
+'
+```
+
 ## Sao lưu PostgreSQL trên staging
 
 Timer systemd chạy hằng ngày từ 20:00 đến 20:15 UTC. Mỗi lần chạy lưu một thư mục mới trong `/var/backups/atlas-quizz-staging`, gồm dump định dạng custom và checksum SHA-256. Thư mục có quyền `0700` và các file có quyền `0600`. [Script sao lưu](infrastructure/postgres/backup.sh)

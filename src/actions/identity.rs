@@ -15,14 +15,7 @@ pub async fn bootstrap(username: &str, password: String) -> laravel::Result<bool
     if username.is_empty() || username.chars().count() > 120 {
         return Err(laravel::abort_with(500, "Tên đăng nhập phải có từ 1 đến 120 ký tự"));
     }
-    if password.chars().count() < 12 || password.len() > 72 {
-        return Err(laravel::abort_with(
-            500,
-            "Mật khẩu phải có ít nhất 12 ký tự và tối đa 72 byte",
-        ));
-    }
-
-    let hash = hash_password(password).await?;
+    let hash = hash_teacher_password(password).await?;
 
     let inserted = db::query!(
         "INSERT INTO admin_accounts (id, username, password_hash)
@@ -33,6 +26,14 @@ pub async fn bootstrap(username: &str, password: String) -> laravel::Result<bool
     Ok(inserted.is_some())
 }
 
+pub async fn change_password(password: String) -> laravel::Result<bool> {
+    let hash = hash_teacher_password(password).await?;
+    let updated = db::query!("UPDATE admin_accounts SET password_hash = {hash} WHERE id = 1 RETURNING id")
+        .select_one()
+        .await?;
+    Ok(updated.is_some())
+}
+
 pub async fn verify(username: &str, password: Password) -> laravel::Result<Option<Teacher>> {
     let Some(teacher) = Teacher::account().await? else {
         return Ok(None);
@@ -40,6 +41,16 @@ pub async fn verify(username: &str, password: Password) -> laravel::Result<Optio
 
     let valid = verify_password(password, teacher.password_hash.as_str().to_owned()).await?;
     Ok((valid && teacher.username == username.trim()).then_some(teacher))
+}
+
+async fn hash_teacher_password(password: String) -> laravel::Result<String> {
+    if password.chars().count() < 12 || password.len() > 72 {
+        return Err(laravel::abort_with(
+            500,
+            "Mật khẩu phải có ít nhất 12 ký tự và tối đa 72 byte",
+        ));
+    }
+    hash_password(password).await
 }
 
 pub(super) async fn hash_password(password: String) -> laravel::Result<String> {
