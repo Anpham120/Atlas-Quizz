@@ -10,5 +10,6 @@ atlas_vps:
       # atlas_target_app_port: 18025
       # atlas_target_db_port: 55433
       # atlas_target_url: https://quizz.example.com
+      # atlas_image: ghcr.io/anpham120/atlas-quizz@sha256:...
       # atlas_release_bundle: /path/to/atlas-quizz-linux.tar.gz
       # atlas_build_jobs: 2

@@ -1,4 +1,7 @@
 ---
+- name: Xác minh image đã có trên registry trước khi dừng ứng dụng
+  ansible.builtin.include_tasks: verify-published.yml
+
 - name: Kiểm tra ứng dụng có đang chạy
   ansible.builtin.command:
     argv: "{{ atlas_compose + ['ps', '--status', 'running', '--services', 'app'] }}"
@@ -14,6 +17,8 @@
 
     - name: Sao lưu trước khi xóa volume
       ansible.builtin.include_tasks: backup.yml
+      vars:
+        atlas_snapshot_image: "{{ atlas_resolved_image }}"
 
   rescue:
     - name: Chạy lại ứng dụng nếu bản sao lưu thất bại

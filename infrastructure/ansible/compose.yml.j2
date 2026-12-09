@@ -17,7 +17,8 @@ x-atlas-environment: &app-environment
     INERTIA_SSR: 'false'
 
 x-atlas-app: &app
-    image: ubuntu:24.04
+    image: ${AQ_MANAGED_IMAGE}
+    pull_policy: never
     network_mode: host
     working_dir: /app
     user: '65534:65534'
@@ -25,11 +26,6 @@ x-atlas-app: &app
     tmpfs: [/tmp]
     security_opt: [no-new-privileges:true]
     entrypoint: [/app/atlas-quizz]
-    volumes:
-        - type: bind
-          source: ./releases/${AQ_MANAGED_RELEASE}
-          target: /app
-          read_only: true
 
 services:
     postgres:

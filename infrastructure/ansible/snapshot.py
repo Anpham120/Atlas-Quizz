@@ -5,6 +5,7 @@ import argparse
 import base64
 import hashlib
 import os
+import re
 import stat
 import subprocess
 import tarfile
@@ -14,20 +15,25 @@ from pathlib import Path
 
 
 DATABASE = "atlas_quizz"
-SNAPSHOT_FILES = ("database.dump", "app-key", "SHA256SUMS")
+SNAPSHOT_DATA = ("database.dump", "app-key")
+IMAGE_REF = "image-ref"
 POSTGRES_DIR = Path(__file__).resolve().parents[1] / "postgres"
 
 
-def compose(state, project, env_file):
+def compose(state, project, runtime_dir=None):
+    if runtime_dir is None:
+        runtime_dir = state / "current" if (state / "current").is_symlink() else state
     return [
         "docker", "compose", "--project-name", project,
-        "--file", state / "compose.yml", "--env-file", state / env_file,
+        "--project-directory", state,
+        "--file", runtime_dir / "compose.yml", "--env-file", runtime_dir / "runtime.env",
     ]
 
 
 def checksums(directory):
     lines = []
-    for name in SNAPSHOT_FILES[:2]:
+    names = SNAPSHOT_DATA + ((IMAGE_REF,) if (directory / IMAGE_REF).is_file() else ())
+    for name in names:
         with (directory / name).open("rb") as content:
             digest = hashlib.file_digest(content, "sha256").hexdigest()
         lines.append(f"{digest}  {name}\n")
@@ -60,12 +66,12 @@ def publish_snapshot(source, output):
         os.close(directory)
 
 
-def create_snapshot(state, project, backups, pg_backup_script):
+def create_snapshot(state, project, backups, pg_backup_script, image):
     validate_app_key(state / "app-key")
     ensure_private_directory(backups)
 
     container = subprocess.check_output(
-        compose(state, project, "runtime.env") + ["ps", "--status", "running", "--quiet", "postgres"],
+        compose(state, project) + ["ps", "--status", "running", "--quiet", "postgres"],
         text=True,
     ).strip()
     if not container:
@@ -86,10 +92,16 @@ def create_snapshot(state, project, backups, pg_backup_script):
         )
         snapshot = next(temporary.glob("*/database.dump")).parent
         (snapshot / "app-key").write_bytes((state / "app-key").read_bytes())
+        names = SNAPSHOT_DATA
+        if image is not None:
+            if not re.fullmatch(r"[a-z0-9][a-z0-9.:-]*(/[a-z0-9._-]+)+@sha256:[0-9a-f]{64}", image):
+                raise ValueError("Digest image trong bản sao lưu không hợp lệ.")
+            (snapshot / IMAGE_REF).write_text(image + "\n", encoding="ascii")
+            names += (IMAGE_REF,)
         (snapshot / "SHA256SUMS").write_text(checksums(snapshot), encoding="ascii")
         pending = temporary / "archive.tar.gz"
         with tarfile.open(pending, "w:gz") as archive:
-            for name in SNAPSHOT_FILES:
+            for name in names + ("SHA256SUMS",):
                 archive.add(snapshot / name, arcname=name)
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         output = backups / f"{project}-{timestamp}-{temporary.name.removeprefix('.snapshot-')}.tar.gz"
@@ -100,7 +112,9 @@ def create_snapshot(state, project, backups, pg_backup_script):
 def extract_snapshot(snapshot, destination):
     with tarfile.open(snapshot, "r:gz") as archive:
         members = archive.getmembers()
-        if sorted(item.name for item in members) != sorted(SNAPSHOT_FILES) or any(
+        names = sorted(item.name for item in members)
+        allowed = SNAPSHOT_DATA + ("SHA256SUMS",)
+        if names not in (sorted(allowed), sorted(allowed + (IMAGE_REF,))) or any(
             not item.isfile() for item in members
         ):
             raise ValueError("Bản sao lưu chứa danh sách tệp không hợp lệ.")
@@ -110,10 +124,10 @@ def extract_snapshot(snapshot, destination):
     validate_app_key(destination / "app-key")
 
 
-def restore_database(state, project, dump):
+def restore_database(state, project, dump, runtime_dir):
     with dump.open("rb") as stream:
         subprocess.run(
-            compose(state, project, "candidate.env")
+            compose(state, project, runtime_dir)
             + [
                 "exec", "-T", "--user", "postgres", "postgres",
                 "pg_restore", "--username=postgres", f"--dbname={DATABASE}",
@@ -148,6 +162,18 @@ def install_release(source, destination):
         temporary.rename(destination)
 
 
+def activate(state, candidate):
+    if (
+        candidate.parent != state or not candidate.name.startswith(".runtime-")
+        or not (candidate / "compose.yml").is_file() or not (candidate / "runtime.env").is_file()
+    ):
+        raise ValueError("Cấu hình candidate không hợp lệ.")
+    with tempfile.TemporaryDirectory(prefix=".activate-", dir=state) as temporary:
+        pointer = Path(temporary) / "current"
+        pointer.symlink_to(candidate.name, target_is_directory=True)
+        os.replace(pointer, state / "current")
+
+
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser()
@@ -157,6 +183,7 @@ def main():
     create.add_argument("project")
     create.add_argument("backups", type=Path)
     create.add_argument("--pg-backup-script", type=Path, default=POSTGRES_DIR / "backup.sh")
+    create.add_argument("--image")
     prepare = commands.add_parser("prepare-backups")
     prepare.add_argument("destination", type=Path)
     publish = commands.add_parser("publish")
@@ -169,6 +196,10 @@ def main():
     restore.add_argument("state", type=Path)
     restore.add_argument("project")
     restore.add_argument("dump", type=Path)
+    restore.add_argument("--runtime-dir", type=Path, required=True)
+    activate_command = commands.add_parser("activate")
+    activate_command.add_argument("state", type=Path)
+    activate_command.add_argument("candidate", type=Path)
     release = commands.add_parser("release")
     release.add_argument("source", type=Path)
     release.add_argument("destination", type=Path)
@@ -176,7 +207,7 @@ def main():
 
     match arguments.action:
         case "create":
-            create_snapshot(arguments.state, arguments.project, arguments.backups, arguments.pg_backup_script)
+            create_snapshot(arguments.state, arguments.project, arguments.backups, arguments.pg_backup_script, arguments.image)
         case "prepare-backups":
             ensure_private_directory(arguments.destination)
         case "publish":
@@ -184,7 +215,9 @@ def main():
         case "extract":
             extract_snapshot(arguments.source, arguments.destination)
         case "restore":
-            restore_database(arguments.state, arguments.project, arguments.dump)
+            restore_database(arguments.state, arguments.project, arguments.dump, arguments.runtime_dir)
+        case "activate":
+            activate(arguments.state, arguments.candidate)
         case "release":
             install_release(arguments.source, arguments.destination)
 

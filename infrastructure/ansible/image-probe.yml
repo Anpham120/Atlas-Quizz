@@ -1,0 +1,19 @@
+---
+- name: Kiểm tra binary, giao diện và kiến trúc image
+  ansible.builtin.command:
+    argv:
+      - docker
+      - run
+      - --rm
+      - --pull=never
+      - --network
+      - none
+      - --read-only
+      - --tmpfs
+      - /tmp
+      - --entrypoint
+      - /bin/sh
+      - "{{ atlas_probe_image }}"
+      - -ec
+      - test -s /app/public/build/manifest.json && test -d /app/resources/views && /app/atlas-quizz --version
+  changed_when: false

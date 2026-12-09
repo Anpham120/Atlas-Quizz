@@ -1,0 +1,38 @@
+---
+- name: Kiểm tra gói release dự phòng được chỉ định
+  ansible.builtin.stat:
+    path: "{{ atlas_controller_bundle }}"
+    checksum_algorithm: sha256
+  register: atlas_fallback_bundle
+  delegate_to: localhost
+  become: false
+  when: atlas_release_override | length > 0
+
+- name: Xác nhận gói release dự phòng
+  ansible.builtin.assert:
+    that:
+      - atlas_fallback_bundle.stat.exists and atlas_fallback_bundle.stat.isreg
+    quiet: true
+  when: atlas_release_override | length > 0
+
+- name: Xác định image dự phòng của instance
+  ansible.builtin.set_fact:
+    atlas_app_image: "{{ atlas_project }}-app:{{ ('bundle-' ~ atlas_fallback_bundle.stat.checksum) if atlas_release_override else ('src-' ~ atlas_source_id) }}"
+    atlas_app_source: "{{ '' if atlas_release_override else atlas_source_id }}"
+    atlas_registry_selected: false
+
+- name: Kiểm tra image dự phòng đã build
+  ansible.builtin.command:
+    argv: [docker, image, inspect, "{{ atlas_app_image }}"]
+  register: atlas_fallback_cache
+  changed_when: false
+  failed_when: false
+
+- name: Build image mới trong builder tạm
+  ansible.builtin.include_tasks: build-release.yml
+  when: atlas_fallback_cache.rc != 0
+
+- name: Thử chạy image dự phòng
+  ansible.builtin.include_tasks: image-probe.yml
+  vars:
+    atlas_probe_image: "{{ atlas_app_image }}"

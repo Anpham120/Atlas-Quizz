@@ -9,6 +9,7 @@ usage() {
 ./atlas deploy [release.tar.gz]
 ./atlas teacher
 ./atlas backup
+./atlas publish
 ./atlas cleanup
 ./atlas restore backup.tar.gz [release.tar.gz]
 HELP
@@ -55,7 +56,7 @@ case "$operation" in
         exit ;;
     deploy) (($# <= 1)) || { usage >&2; exit 2; } ;;
     restore) (($# >= 1 && $# <= 2)) || { usage >&2; exit 2; } ;;
-    teacher|backup|cleanup) (($# == 0)) || { usage >&2; exit 2; } ;;
+    teacher|backup|publish|cleanup) (($# == 0)) || { usage >&2; exit 2; } ;;
     help|-h|--help) usage; exit ;;
     *) usage >&2; exit 2 ;;
 esac
@@ -77,8 +78,11 @@ exec {lock_fd}>"$root/.atlas-deploy/$instance.lock"
 flock -n "$lock_fd" || { printf 'Một lệnh Atlas khác đang chạy trên bản này.\n' >&2; exit 1; }
 
 if [[ $operation == teacher && $ATLAS_REMOTE == 0 ]]; then
+    runtime_dir="$ATLAS_MANAGED_DIR"
+    if [[ -L $runtime_dir/current ]]; then runtime_dir="$runtime_dir/current"; fi
     exec docker compose --project-name "$ATLAS_COMPOSE_PROJECT" \
-        --env-file "$ATLAS_MANAGED_DIR/runtime.env" -f "$ATLAS_MANAGED_DIR/compose.yml" \
+        --project-directory "$ATLAS_MANAGED_DIR" \
+        --env-file "$runtime_dir/runtime.env" -f "$runtime_dir/compose.yml" \
         run --rm --no-deps migrate atlas:teacher
 fi
 
@@ -89,14 +93,9 @@ if [[ $operation == restore ]]; then
     shift
 fi
 if [[ $operation == deploy || $operation == restore ]]; then
-    if (($# == 0)) && [[ $ATLAS_REMOTE == 1 && ! -f $default_release ]]; then
-        unset ATLAS_RELEASE_BUNDLE
-    else
-        if (($# == 0)) && [[ ! -f $default_release ]]; then
-            package "$default_release"
-        fi
+    if (($#)); then
         export ATLAS_RELEASE_BUNDLE
-        ATLAS_RELEASE_BUNDLE=$(realpath -e -- "${1:-$default_release}")
+        ATLAS_RELEASE_BUNDLE=$(realpath -e -- "$1")
     fi
 fi
 

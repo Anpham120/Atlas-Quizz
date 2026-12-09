@@ -1,0 +1,40 @@
+---
+- name: Kiểm tra image thuộc registry của instance
+  ansible.builtin.assert:
+    that:
+      - atlas_pull_target is match('^' ~ (atlas_registry_repo | regex_escape) ~ '(:[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}|@sha256:[0-9a-f]{64})$')
+    quiet: true
+
+- name: Tải image từ registry
+  ansible.builtin.command:
+    argv: "{{ atlas_registry_cli + ['pull', atlas_pull_target] }}"
+  register: atlas_pull
+  changed_when: "'Downloaded newer image' in atlas_pull.stdout"
+
+- name: Đọc định danh image và digest đã tải
+  ansible.builtin.command:
+    argv: [docker, image, inspect, "{{ atlas_pull_target }}"]
+  register: atlas_pull_inspect
+  changed_when: false
+
+- name: Chốt digest bất biến và định danh image trên VPS
+  vars:
+    atlas_digest_line: "{{ (atlas_pull.stdout_lines | select('match', '^Digest: sha256:[0-9a-f]{64}$') | list | last) | default('') }}"
+  ansible.builtin.set_fact:
+    atlas_resolved_id: "{{ (atlas_pull_inspect.stdout | from_json | first).Id }}"
+    atlas_resolved_image: >-
+      {{ atlas_pull_target if '@sha256:' in atlas_pull_target else
+      (atlas_registry_repo ~ '@' ~ (atlas_digest_line | regex_replace('^Digest: ', ''))) if atlas_digest_line else
+      (((atlas_pull_inspect.stdout | from_json | first).RepoDigests | default([], true) |
+      select('match', '^' ~ (atlas_registry_repo | regex_escape) ~ '@sha256:[0-9a-f]{64}$') | first) | default('')) }}
+    atlas_resolved_source: "{{ ((atlas_pull_inspect.stdout | from_json | first).Config.Labels | default({}, true)).get('io.atlasquizz.source', '') }}"
+
+- name: Xác nhận image có digest từ registry
+  ansible.builtin.assert:
+    that: atlas_resolved_image | length > 0
+    quiet: true
+
+- name: Thử khởi chạy image vừa tải
+  ansible.builtin.include_tasks: image-probe.yml
+  vars:
+    atlas_probe_image: "{{ atlas_resolved_image }}"

@@ -1,0 +1,12 @@
+---
+- name: Tạo vùng cấu hình registry riêng
+  ansible.builtin.file:
+    path: "{{ atlas_workspace.path }}/registry"
+    state: directory
+    mode: '0700'
+
+- name: Đăng nhập GHCR bằng token từ máy điều khiển
+  ansible.builtin.command:
+    argv: "{{ atlas_registry_cli + ['login', 'ghcr.io', '--username', atlas_ghcr_user, '--password-stdin'] }}"
+    stdin: "{{ atlas_ghcr_token }}"
+  no_log: true

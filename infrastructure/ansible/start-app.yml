@@ -1,0 +1,26 @@
+---
+- name: Khởi động container ứng dụng
+  ansible.builtin.command:
+    argv: "{{ atlas_candidate + ['up', '--detach', '--wait', '--wait-timeout', '30', 'app'] }}"
+  register: atlas_app_up
+  changed_when: "'Created' in atlas_app_up.stderr or 'Started' in atlas_app_up.stderr"
+
+- name: Kiểm tra HTTP và kết nối database
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ atlas_app_port }}/readyz"
+    headers:
+      Host: "{{ atlas_url | regex_replace('^https?://', '') }}"
+      X-Forwarded-Proto: "{{ 'https' if atlas_url.startswith('https://') else 'http' }}"
+    use_proxy: false
+    status_code: 200
+  register: atlas_health
+  until: atlas_health.status == 200 and (atlas_health.json.ready | default(false))
+  retries: 20
+  delay: 1
+
+- name: Xác nhận đúng container ứng dụng đang chạy
+  ansible.builtin.command:
+    argv: "{{ atlas_candidate + ['ps', '--status', 'running', '--services', 'app'] }}"
+  register: atlas_app_running
+  changed_when: false
+  failed_when: "'app' not in atlas_app_running.stdout_lines"

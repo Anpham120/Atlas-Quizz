@@ -204,6 +204,11 @@ Các tình huống riêng trên cùng release `6148e12` đều đạt ngưỡng 
 - Thêm `infrastructure/ansible/runbook.yml` làm điểm chạy trực tiếp bằng `ansible-playbook`. Từ bản clone thử thiếu gói release, runbook chỉ chuyển các tệp build được theo dõi trong Git rồi chạy Node.js 24.23.0 và Rust 1.99.0 trong container trên VPS thử nghiệm. PostgreSQL khởi động, migration thành công, `/readyz`, trang đăng nhập và JavaScript Vite trả HTTP 200.
 - Chạy lần hai cùng commit dùng lại release và giữ cùng container ứng dụng. Với gói release đã có trên máy điều khiển, cùng runbook đã triển khai, chuyển bản sao về repo, phục hồi từ đường dẫn tương đối `backups/...` và dọn cổng cùng volume. Điểm chạy mới mặc định triển khai. Chọn các thao tác khác bằng `-e atlas_action=...`. [Hướng dẫn trên máy cá nhân](../README.md#triển-khai-từ-máy-cá-nhân)
 
+### Image Atlas Quizz trên GHCR
+
+- GitHub Actions đã build và xuất bản image Linux amd64 tại `ghcr.io/anpham120/atlas-quizz@sha256:bcd262c360b4ce9d50a1e195d2325dd71fe29df694cb3fef8ffddbeab67ec539`. Runner khác tải image theo tag nguồn, xác nhận digest, Vite manifest và binary thực thi được. [Lần xuất bản đầu](https://github.com/Anpham120/Atlas-Quizz/actions/runs/48291309754)
+- Ansible ưu tiên kéo và thử image registry. Khi cần, runbook build image từ gói Git với builder tạm. Cấu hình đang vận hành được chọn bằng một symlink thay thế nguyên tử, phục vụ rollback nếu candidate chưa sẵn sàng. `cleanup` đối chiếu ID của container với image tải lại từ registry trước khi dừng ứng dụng. Bản sao cuối chứa digest để phục hồi đúng image. [Hướng dẫn sử dụng GHCR](../README.md#image-trên-ghcr)
+
 ## Phase 7 — Atlas Connect thử nghiệm cục bộ
 
 - Thêm adapter rmcp 3.12.1 trong `src/integrations/mcp/`, dịch vụ credential `src/actions/connections.rs`, migration `create_mcp_credentials`, handler quản trị, trang `Admin/Connect.tsx` và `tests/mcp_smoke.py`. Bảy tool phục vụ schema, parser, draft, batch, kiểm tra và hàng chờ duyệt. Credential có phạm vi, ngày hết hạn, quota và thu hồi. Tool dùng chung parser và dịch vụ draft với web.
