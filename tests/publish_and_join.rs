@@ -57,8 +57,10 @@ async fn only_published_versions_are_public_and_join_cookies_are_bound(app: Appl
     let public = app.get(&detail).await;
     public
         .assert_ok()
+        .assert_header_contains("cache-control", "no-store")
         .assert_inertia()
         .component("Exam/Details")
+        .equals("resume", json!(null))
         .equals("exam.requires_password", true);
     public.assert_dont_see("$argon2id$");
     public.assert_dont_see("fixture-exam-password");
@@ -106,6 +108,23 @@ async fn only_published_versions_are_public_and_join_cookies_are_bound(app: Appl
     second.assert_ok();
     let second_id = second.json()["id"].as_i64().unwrap();
     assert_ne!(second_id, id);
+    app.get(&detail)
+        .with_cookies_from(&joined)
+        .await
+        .assert_inertia()
+        .equals("resume", json!({"id":id,"in_progress":true}));
+    app.get(&detail)
+        .with_cookies_from(&joined)
+        .with_cookies_from(&second)
+        .await
+        .assert_inertia()
+        .equals("resume", json!({"id":second_id,"in_progress":true}));
+    let second_token = second.cookie(&format!("atlas_attempt_{second_id}")).unwrap();
+    app.get(&detail)
+        .cookie(&format!("atlas_attempt_{id}"), second_token)
+        .await
+        .assert_inertia()
+        .equals("resume", json!(null));
     app.get(format!("/exam/{id}"))
         .with_cookies_from(&joined)
         .await
@@ -123,6 +142,11 @@ async fn only_published_versions_are_public_and_join_cookies_are_bound(app: Appl
         .assert_ok();
     app.get("/").await.assert_dont_see("Đề mở có mật khẩu");
     app.get(&detail).await.assert_inertia().equals("exam.is_open", false);
+    app.get(&detail)
+        .with_cookies_from(&joined)
+        .await
+        .assert_inertia()
+        .equals("resume", json!({"id":id,"in_progress":true}));
     app.post(&path)
         .header("Idempotency-Key", "3d".repeat(32))
         .json(&input)
@@ -154,10 +178,12 @@ async fn only_published_versions_are_public_and_join_cookies_are_bound(app: Appl
         .await;
     republished.assert_ok().assert_json(json!({"code": code}));
     app.get(&detail)
+        .with_cookies_from(&joined)
         .await
         .assert_inertia()
         .equals("exam.title", "Đề phiên bản mới")
-        .equals("exam.requires_password", false);
+        .equals("exam.requires_password", false)
+        .equals("resume", json!({"id":id,"in_progress":true}));
     let unlimited = app
         .post(&path)
         .header("Idempotency-Key", "5d".repeat(32))
@@ -165,11 +191,65 @@ async fn only_published_versions_are_public_and_join_cookies_are_bound(app: Appl
         .await;
     unlimited.assert_ok();
     assert!(unlimited.json()["expires_at"].is_null());
+    let unlimited_id = unlimited.json()["id"].as_i64().unwrap();
+    app.post(format!("/api/v1/attempts/{unlimited_id}/submit"))
+        .with_cookies_from(&unlimited)
+        .await
+        .assert_ok();
+    app.get(&detail)
+        .with_cookies_from(&unlimited)
+        .await
+        .assert_inertia()
+        .equals("resume", json!({"id":unlimited_id,"in_progress":false}));
+    app.get(&detail)
+        .with_cookies_from(&joined)
+        .with_cookies_from(&unlimited)
+        .await
+        .assert_inertia()
+        .equals("resume", json!({"id":id,"in_progress":true}));
     assert_eq!(
         db::query!("SELECT exam_version_id FROM exam_attempts WHERE id = {id}")
             .scalar::<i64>()
             .await?,
         Some(draft)
     );
+
+    let separate = drafts::create("Đề khác", drafts::Source::Txt).await?;
+    let questions = imports::parse("Câu 1: Hai?\n*A. Hai\nB. Ba\nC. Bốn\nD. Năm\nGiải thích: Hai.")
+        .questions
+        .into_iter()
+        .map(|item| item.question)
+        .collect();
+    drafts::add_batch(separate, "resume-scope", questions).await?;
+    drafts::submit(separate).await?;
+    let another_code = app::actions::exams::publish(separate, 1).await?;
+    app.get(format!("/q/{another_code}"))
+        .with_cookies_from(&joined)
+        .await
+        .assert_inertia()
+        .equals("resume", json!(null));
+
+    db::query!("ALTER TABLE exam_attempts DISABLE TRIGGER attempt_guard")
+        .unprepared()
+        .await?;
+    db::query!(
+        "UPDATE exam_attempts SET started_at = statement_timestamp() - INTERVAL '3 minutes',
+         expires_at = statement_timestamp() - INTERVAL '1 minute' WHERE id = {second_id}"
+    )
+    .update()
+    .await?;
+    db::query!("ALTER TABLE exam_attempts ENABLE TRIGGER attempt_guard")
+        .unprepared()
+        .await?;
+    app.get(&detail)
+        .with_cookies_from(&second)
+        .await
+        .assert_inertia()
+        .equals("resume", json!({"id":second_id,"in_progress":false}));
+    app.get(format!("/result/{second_id}"))
+        .with_cookies_from(&second)
+        .await
+        .assert_inertia()
+        .equals("summary.status", "expired");
     Ok(())
 }

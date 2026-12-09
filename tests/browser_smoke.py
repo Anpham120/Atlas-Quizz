@@ -108,7 +108,14 @@ def main():
         expect(student.get_by_role("heading", name="Câu 2/2")).to_be_focused()
         student.get_by_role("button", name="Câu 1", exact=True).click()
         expect(student.get_by_role("heading", name="Câu 1/2")).to_be_focused()
-        student.reload()
+        exam_url = student.url
+        student.close()
+        student = context.new_page()
+        student.goto(link)
+        expect(student.get_by_role("button", name="Bắt đầu lượt mới")).to_be_visible()
+        student.get_by_role("link", name="Tiếp tục làm bài").click()
+        expect(student).to_have_url(exam_url)
+        option = student.get_by_role("radio", name=re.compile(r"B\s*4"))
         expect(option).to_be_checked()
         expect(option.locator("..")).to_have_class(re.compile(r"\bbg-green-200\b"))
         expect(student.locator(".bg-orange-100").get_by_text("Cộng hai số 2.", exact=True)).to_be_visible()
@@ -134,8 +141,13 @@ def main():
         assert outsider.goto(student.url).status == 404
         student.get_by_role("link", name="Về kết quả").click()
         expect(student.get_by_role("heading", name="Kết quả", exact=True)).to_be_visible()
+        result_url = student.url
+        student.goto(link)
+        student.get_by_role("link", name="Xem kết quả gần nhất").click()
+        expect(student).to_have_url(result_url)
 
         outsider.goto(link)
+        expect(outsider.get_by_role("link", name="Xem kết quả gần nhất")).to_have_count(0)
         outsider.get_by_role("button", name="Bắt đầu làm bài").click()
         outsider.get_by_label("Tên hiển thị").fill("Thí sinh chọn sai")
         outsider.get_by_role("button", name="Vào làm bài").click()

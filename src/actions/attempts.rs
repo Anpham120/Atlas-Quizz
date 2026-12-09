@@ -5,6 +5,8 @@ use sha2::{Digest, Sha256};
 
 use super::identity;
 
+const ATTEMPT_COOKIE_PREFIX: &str = "atlas_attempt_";
+
 #[derive(db::FromRow)]
 struct JoinExam {
     exam_id: i64,
@@ -29,6 +31,33 @@ pub struct AttemptStatus {
     pub started_at: i64,
     pub answered_count: i64,
     pub expires_at: Option<i64>,
+}
+
+#[derive(db::FromRow, Serialize)]
+pub struct ResumeAttempt {
+    pub id: i64,
+    pub in_progress: bool,
+}
+
+pub async fn resume_for_exam(exam_id: i64, credentials: Vec<(i64, String)>) -> laravel::Result<Option<ResumeAttempt>> {
+    if credentials.is_empty() {
+        return Ok(None);
+    }
+    let (ids, token_hashes): (Vec<_>, Vec<_>) = credentials
+        .into_iter()
+        .map(|(id, token)| (id, digest_token(&token)))
+        .unzip();
+    db::query!(
+        "SELECT a.id, a.status = 'in_progress'
+                AND (a.expires_at IS NULL OR a.expires_at > statement_timestamp()) AS in_progress
+         FROM unnest(ARRAY[{...ids}]::bigint[], ARRAY[{...token_hashes}]::bytea[]) AS c(attempt_id, token_hash)
+         JOIN exam_attempts a ON a.id = c.attempt_id AND a.token_hash = c.token_hash
+         JOIN exam_versions v ON v.id = a.exam_version_id
+         WHERE v.exam_id = {exam_id}
+         ORDER BY in_progress DESC, a.id DESC LIMIT 1"
+    )
+    .select_one_as()
+    .await
 }
 
 pub async fn join(
@@ -116,7 +145,12 @@ pub async fn join(
 }
 
 pub fn cookie_name(id: i64) -> String {
-    format!("atlas_attempt_{id}")
+    format!("{ATTEMPT_COOKIE_PREFIX}{id}")
+}
+
+pub fn cookie_attempt_id(name: &str) -> Option<i64> {
+    let id = name.strip_prefix(ATTEMPT_COOKIE_PREFIX)?.parse().ok()?;
+    (id > 0).then_some(id)
 }
 
 pub async fn authorized_status(id: i64, token: &str) -> laravel::Result<AttemptStatus> {
