@@ -54,7 +54,8 @@ Phase 2–7 theo thứ tự trong Master Prompt. Test tải, staging và backup/
 - [x] Kiểm tra đề tự chốt khi hết giờ và từ chối chọn thêm sau hạn với 10 lượt đồng thời.
 - [x] Kiểm tra tính toàn vẹn khi 100 lượt nộp dồn và khi 100 lượt tải lại sau gián đoạn.
 - [ ] Giữ p95 đầu cuối trong ngưỡng 300 ms qua các bài tải chuẩn, nộp dồn và kết nối lại.
-- [ ] Hoàn tất phép đo riêng khởi động lạnh và nhập lô trong khi đang có người thi.
+- [x] Đo thời gian tiến trình khởi động lại và phản hồi trang đề đầu tiên qua HTTPS staging.
+- [x] Đo nhập tám lô 25 câu khi chạy riêng và khi 100 lượt thi đang hoạt động. Đối chiếu bản nháp, receipt và kết quả trong PostgreSQL.
 - [x] Xác minh deploy và rollback binary trên staging bằng `/readyz` qua HTTPS.
 - [ ] Xác minh quy trình giữ bản sao lưu ngoài VPS trên môi trường đích.
 
