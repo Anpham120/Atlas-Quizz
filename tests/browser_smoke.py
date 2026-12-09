@@ -8,6 +8,22 @@ from uuid import uuid4
 from playwright.sync_api import expect, sync_playwright
 
 
+def assert_responsive(page, *, centered=None, mobile_action=None):
+    original_viewport = page.viewport_size
+    for width, height in [(320, 568), (390, 844), (667, 375), (768, 1024), (1280, 800)]:
+        page.set_viewport_size({"width": width, "height": height})
+        assert page.evaluate(
+            "async () => { await document.fonts.ready; return document.documentElement.scrollWidth <= innerWidth; }"
+        ), f"Page overflows at {width} × {height}: {page.url}"
+        if centered is not None:
+            box = centered.bounding_box()
+            assert box and abs(box["x"] + box["width"] / 2 - width / 2) <= 1
+        if mobile_action is not None and width < 1024:
+            box = mobile_action.bounding_box()
+            assert box and box["height"] >= 44 and box["y"] + box["height"] <= height
+    page.set_viewport_size(original_viewport)
+
+
 def main():
     base = os.environ["ATLAS_BROWSER_TEST_URL"].rstrip("/")
     assert urlparse(base).hostname in {"127.0.0.1", "localhost", "::1"}
@@ -42,18 +58,30 @@ def main():
         student = context.new_page()
         student.goto(base)
         expect(student.get_by_role("heading", name=title, exact=True)).to_be_visible()
+        assert_responsive(student)
         student.goto(link)
+        card = student.get_by_role("region", name=title)
+        expect(card).to_be_visible()
+        assert_responsive(student, centered=card)
         student.get_by_role("button", name="Bắt đầu làm bài").click()
+        assert_responsive(student, centered=card)
         student.get_by_label("Tên hiển thị").fill(participant_name)
         student.get_by_role("button", name="Vào làm bài").click()
         student.wait_for_url("**/exam/*")
         outsider = browser.new_page()
         assert outsider.goto(student.url).status == 404
 
-        student.get_by_role("button", name="Nộp bài", exact=True).click()
+        submit = student.get_by_role("button", name="Nộp bài", exact=True)
+        expect(submit).to_be_enabled()
+        assert_responsive(student, mobile_action=submit)
+        student.set_viewport_size({"width": 320, "height": 568})
+        submit.click()
         dialog = student.get_by_role("dialog", name="Bạn có chắc chắn muốn nộp bài?")
         expect(dialog).to_contain_text("Còn 1 câu chưa chọn.")
+        expect(dialog.get_by_role("button", name="Xác nhận nộp")).to_be_in_viewport()
+        expect(dialog.get_by_role("button", name="Tiếp tục làm")).to_be_in_viewport()
         student.get_by_role("button", name="Tiếp tục làm").click()
+        student.set_viewport_size(mobile)
         expect(dialog).not_to_be_visible()
         expect(student.get_by_role("button", name="Đánh dấu xem lại", exact=True)).to_have_count(0)
 
@@ -75,6 +103,7 @@ def main():
         student.wait_for_url("**/result/*")
         expect(student.get_by_text("10.00/10")).to_be_visible()
         expect(student.get_by_text("1/1 câu đã trả lời", exact=False)).to_be_visible()
+        assert_responsive(student)
         assert outsider.goto(student.url).status == 404
 
         outsider.goto(link)
@@ -112,7 +141,7 @@ def main():
         teacher.get_by_role("button", name="Đúng", exact=True).click()
         expect(teacher.get_by_role("heading", name="Câu 1 · Đúng")).to_be_visible()
         browser.close()
-    print("Chromium verified import, publish, QR, private attempts, offline sync, scoring and monitoring.")
+    print("Chromium verified responsive exam pages, offline sync, scoring, import, publishing and monitoring.")
 
 
 if __name__ == "__main__":

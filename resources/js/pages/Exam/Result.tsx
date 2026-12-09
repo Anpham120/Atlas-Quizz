@@ -54,28 +54,41 @@ export default function Result({ summary, details, teacher }: Props) {
     }
 
     const content = (
-        <>
+        <div className="mx-auto w-full max-w-4xl space-y-5 sm:space-y-7">
             <Head title="Kết quả · Atlas Quizz" />
-            <section className="max-w-2xl space-y-4 rounded-xl border-2 bg-white p-6">
-                <h1 className="text-3xl font-bold">Kết quả</h1>
-                <p className="text-4xl font-bold">{summary.score}/10</p>
-                <p>
-                    {summary.total_questions - summary.unanswered_count}/{summary.total_questions} câu đã trả lời ·{' '}
-                    {summary.correct_count} đúng · {summary.incorrect_count} sai
-                    {summary.unanswered_count > 0 && ` · ${summary.unanswered_count} bỏ trống`}
-                </p>
-                <p>
-                    Thời gian làm bài {Math.floor(summary.elapsed_seconds / 60)} phút {summary.elapsed_seconds % 60}{' '}
-                    giây
-                </p>
-                {summary.status === 'expired' && <p>Đã chấm các lựa chọn lưu trước hạn.</p>}
-                <Link href={teacher ? '/admin/exams' : '/'} className={buttonVariants({ variant: 'outline' })}>
+            <section className="space-y-4 rounded-2xl border-2 bg-white p-4 sm:p-6">
+                <h1 className="text-2xl font-bold sm:text-3xl">Kết quả</h1>
+                <div className="grid items-center gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)]">
+                    <p className="rounded-xl border-2 bg-atlas-primary/25 px-3 py-4 text-center text-4xl font-bold tracking-tight tabular-nums">
+                        {summary.score}/10
+                    </p>
+                    <div className="space-y-2">
+                        <p className="font-semibold">
+                            {summary.total_questions - summary.unanswered_count}/{summary.total_questions} câu đã trả
+                            lời
+                        </p>
+                        <p className="flex flex-wrap gap-x-3 gap-y-1 text-sm">
+                            <span>{summary.correct_count} đúng</span>
+                            <span>{summary.incorrect_count} sai</span>
+                            {summary.unanswered_count > 0 && <span>{summary.unanswered_count} bỏ trống</span>}
+                        </p>
+                        <p className="text-sm">
+                            Thời gian làm bài {Math.floor(summary.elapsed_seconds / 60)} phút{' '}
+                            {summary.elapsed_seconds % 60} giây
+                        </p>
+                        {summary.status === 'expired' && <p>Đã chấm các lựa chọn lưu trước hạn.</p>}
+                    </div>
+                </div>
+                <Link
+                    href={teacher ? '/admin/exams' : '/'}
+                    className={`${buttonVariants({ variant: 'outline' })} w-full sm:w-auto`}
+                >
                     {teacher ? 'Về danh sách đề' : 'Về trang chủ'}
                 </Link>
             </section>
-            <section className="mt-6 space-y-4">
+            <section className="space-y-4">
                 <h2 className="text-2xl font-semibold">Xem lại câu hỏi</h2>
-                <div className="flex flex-wrap gap-2">
+                <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
                     {(Object.keys(labels) as Filter[]).map((key) => (
                         <Button
                             variant={filter === key ? 'primary' : 'outline'}
@@ -95,7 +108,10 @@ export default function Result({ summary, details, teacher }: Props) {
                 )}
                 {page.entries.length ? (
                     page.entries.map((item) => (
-                        <article key={item.position} className="min-w-0 space-y-3 rounded-xl border-2 bg-white p-4">
+                        <article
+                            key={item.position}
+                            className="min-w-0 space-y-3 rounded-xl border-2 bg-white p-3 sm:p-5"
+                        >
                             <h3 className="font-semibold">
                                 Câu {item.position} · {labels[item.answer_status]}
                             </h3>
@@ -131,7 +147,7 @@ export default function Result({ summary, details, teacher }: Props) {
                     </Button>
                 )}
             </section>
-        </>
+        </div>
     );
 
     return teacher ? (

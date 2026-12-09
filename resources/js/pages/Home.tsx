@@ -22,21 +22,21 @@ export default function Home({ listing, search }: Props) {
             }
         >
             <Head title="Atlas Quizz" />
-            <section className="flex items-center justify-between gap-6 rounded-xl border-2 bg-atlas-accent p-6 shadow-atlas sm:p-10">
-                <div>
-                    <h1 className="text-4xl font-bold tracking-tight sm:text-6xl">Hôm nay học gì?</h1>
-                    <p className="mt-4 max-w-md text-base leading-relaxed sm:text-lg">
+            <section className="flex items-center justify-between gap-5 rounded-xl border-2 bg-atlas-accent p-4 shadow-atlas sm:p-8 lg:p-10">
+                <div className="min-w-0">
+                    <h1 className="text-3xl font-bold tracking-tight sm:text-5xl lg:text-6xl">Hôm nay học gì?</h1>
+                    <p className="mt-3 max-w-md text-base leading-relaxed sm:text-lg">
                         Chọn đề thi nội bộ và luyện tập ngay khi đề được mở.
                     </p>
                 </div>
                 <Compass size={120} strokeWidth={1.15} className="hidden shrink-0 sm:block" aria-hidden="true" />
             </section>
-            <section className="mt-10" aria-labelledby="exams">
+            <section className="mt-6 sm:mt-10" aria-labelledby="exams">
                 <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                     <h2 id="exams" className="text-2xl font-semibold">
                         Đề thi
                     </h2>
-                    <div className="flex flex-wrap gap-2">
+                    <div className="grid w-full grid-cols-[minmax(0,1fr)_auto] gap-2 sm:w-auto">
                         <input
                             aria-label="Tìm đề thi"
                             value={query}
@@ -45,7 +45,7 @@ export default function Home({ listing, search }: Props) {
                             onKeyDown={(event) => {
                                 if (event.key === 'Enter') router.get('/', { search: query });
                             }}
-                            className="min-h-11 rounded-lg border-2 bg-white px-3"
+                            className="min-h-11 w-full min-w-0 rounded-lg border-2 bg-white px-3 text-base"
                             placeholder="Tìm đề thi"
                         />
                         <Button variant="outline" onClick={() => router.get('/', { search: query })}>
@@ -68,7 +68,10 @@ export default function Home({ listing, search }: Props) {
                                         Có mật khẩu
                                     </p>
                                 )}
-                                <Link href={`/q/${exam.code}`} className={`${buttonVariants()} mt-auto self-start`}>
+                                <Link
+                                    href={`/q/${exam.code}`}
+                                    className={`${buttonVariants()} mt-auto w-full sm:w-auto sm:self-start`}
+                                >
                                     Làm bài
                                 </Link>
                             </li>

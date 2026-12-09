@@ -1,4 +1,5 @@
 import { Head, router } from '@inertiajs/react';
+import { ArrowRight, Clock, ListChecks, Lock, MessageSquare } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { Button } from '../../components/ui/button';
 import { type AttemptStatus, type PublicExam } from '../../features/exams/public-types';
@@ -40,65 +41,111 @@ export default function Details({ exam }: { exam: PublicExam }) {
     return (
         <AtlasLayout>
             <Head title={`${exam.title} · Atlas Quizz`} />
-            <section className="max-w-2xl space-y-5 rounded-xl border-2 bg-white p-6">
-                <h1 className="wrap-anywhere text-3xl font-bold">{exam.title}</h1>
-                {exam.description && <p className="wrap-anywhere whitespace-pre-wrap">{exam.description}</p>}
-                <p>
-                    {exam.question_count} câu ·{' '}
-                    {exam.duration_minutes ? `${exam.duration_minutes} phút` : 'Không giới hạn'} ·
-                    {exam.feedback_mode === 'instant' ? ' Phản hồi tức thì' : ' Phản hồi sau khi nộp'}
-                </p>
-                {exam.requires_password && <p>Đề thi có mật khẩu.</p>}
-                {!exam.is_open ? (
-                    <p role="status" className="rounded-lg bg-atlas-accent p-3">
-                        Đề thi đã đóng.
-                    </p>
-                ) : !open ? (
-                    <Button onClick={() => setOpen(true)}>Bắt đầu làm bài</Button>
-                ) : (
-                    <form
-                        className="grid gap-4"
-                        onSubmit={(event) => {
-                            event.preventDefault();
-                            void join();
-                        }}
-                    >
-                        <label htmlFor="participant-name">Tên hiển thị</label>
-                        <input
-                            id="participant-name"
-                            required
-                            maxLength={120}
-                            autoComplete="name"
-                            className="min-h-11 rounded-lg border-2 px-3"
-                            value={name}
-                            onChange={(event) => setName(event.target.value)}
-                            disabled={busy}
-                        />
-                        {exam.requires_password && (
-                            <>
-                                <label htmlFor="exam-password">Mật khẩu đề thi</label>
-                                <input
-                                    id="exam-password"
-                                    type="password"
-                                    required
-                                    autoComplete="off"
-                                    className="min-h-11 rounded-lg border-2 px-3"
-                                    value={password}
-                                    onChange={(event) => setPassword(event.target.value)}
-                                    disabled={busy}
-                                />
-                            </>
-                        )}
-                        {error && (
-                            <p role="alert" className="text-atlas-error">
-                                {error}
-                            </p>
-                        )}
-                        <Button type="submit" disabled={busy || !name.trim()}>
-                            {busy ? 'Đang bắt đầu…' : 'Vào làm bài'}
+            <section
+                aria-labelledby="exam-title"
+                className="mx-auto w-full max-w-3xl overflow-hidden rounded-2xl border-2 bg-white shadow-atlas"
+            >
+                <div className="grid gap-4 p-4 sm:gap-5 sm:p-8">
+                    <h1 id="exam-title" className="wrap-anywhere text-2xl leading-tight font-bold sm:text-4xl">
+                        {exam.title}
+                    </h1>
+                    {exam.description && <p className="wrap-anywhere whitespace-pre-wrap">{exam.description}</p>}
+                    <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3">
+                        <div className="min-w-0 rounded-lg border bg-atlas-bg p-3">
+                            <dt className="flex items-center gap-2 text-sm">
+                                <ListChecks size={16} className="shrink-0" aria-hidden="true" /> Số câu
+                            </dt>
+                            <dd className="mt-1 font-semibold">{exam.question_count} câu</dd>
+                        </div>
+                        <div className="min-w-0 rounded-lg border bg-atlas-bg p-3">
+                            <dt className="flex items-center gap-2 text-sm">
+                                <Clock size={16} className="shrink-0" aria-hidden="true" /> Thời gian
+                            </dt>
+                            <dd className="mt-1 font-semibold">
+                                {exam.duration_minutes ? `${exam.duration_minutes} phút` : 'Không giới hạn'}
+                            </dd>
+                        </div>
+                        <div className="col-span-2 flex min-w-0 flex-wrap items-center justify-between gap-1 rounded-lg border bg-atlas-bg p-3 sm:col-span-1 sm:block">
+                            <dt className="flex items-center gap-2 text-sm">
+                                <MessageSquare size={16} className="shrink-0" aria-hidden="true" /> Phản hồi
+                            </dt>
+                            <dd className="font-semibold sm:mt-1">
+                                {exam.feedback_mode === 'instant' ? 'Tức thì' : 'Sau khi nộp'}
+                            </dd>
+                        </div>
+                    </dl>
+                    {exam.requires_password && !open && (
+                        <p className="flex items-center gap-2 text-sm">
+                            <Lock size={16} className="shrink-0" aria-hidden="true" /> Đề thi có mật khẩu.
+                        </p>
+                    )}
+                </div>
+                <div className="border-t-2 bg-atlas-bg/55 p-4 sm:px-8 sm:py-5">
+                    {!exam.is_open ? (
+                        <p role="status" className="rounded-lg bg-atlas-accent p-3">
+                            Đề thi đã đóng.
+                        </p>
+                    ) : !open ? (
+                        <Button className="min-h-12 w-full sm:w-auto" onClick={() => setOpen(true)}>
+                            Bắt đầu làm bài <ArrowRight size={18} aria-hidden="true" />
                         </Button>
-                    </form>
-                )}
+                    ) : (
+                        <form
+                            className="grid gap-4"
+                            onSubmit={(event) => {
+                                event.preventDefault();
+                                void join();
+                            }}
+                        >
+                            <div className={`grid gap-3 ${exam.requires_password ? 'sm:grid-cols-2' : 'sm:max-w-md'}`}>
+                                <div className="grid min-w-0 gap-1.5">
+                                    <label htmlFor="participant-name" className="text-sm font-semibold">
+                                        Tên hiển thị
+                                    </label>
+                                    <input
+                                        id="participant-name"
+                                        required
+                                        maxLength={120}
+                                        autoComplete="name"
+                                        className="min-h-12 w-full min-w-0 rounded-lg border-2 bg-white px-3 text-base"
+                                        value={name}
+                                        onChange={(event) => setName(event.target.value)}
+                                        disabled={busy}
+                                    />
+                                </div>
+                                {exam.requires_password && (
+                                    <div className="grid min-w-0 gap-1.5">
+                                        <label htmlFor="exam-password" className="text-sm font-semibold">
+                                            Mật khẩu đề thi
+                                        </label>
+                                        <input
+                                            id="exam-password"
+                                            type="password"
+                                            required
+                                            autoComplete="off"
+                                            className="min-h-12 w-full min-w-0 rounded-lg border-2 bg-white px-3 text-base"
+                                            value={password}
+                                            onChange={(event) => setPassword(event.target.value)}
+                                            disabled={busy}
+                                        />
+                                    </div>
+                                )}
+                            </div>
+                            {error && (
+                                <p role="alert" className="text-atlas-error">
+                                    {error}
+                                </p>
+                            )}
+                            <Button
+                                className="min-h-12 w-full sm:w-auto sm:justify-self-start"
+                                type="submit"
+                                disabled={busy || !name.trim()}
+                            >
+                                {busy ? 'Đang bắt đầu…' : 'Vào làm bài'}
+                            </Button>
+                        </form>
+                    )}
+                </div>
             </section>
         </AtlasLayout>
     );
