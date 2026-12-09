@@ -166,6 +166,8 @@ Mỗi lần chạy đạt 3.500 kiểm tra và có 0 lỗi trên 2.400 request. 
 ### Kiểm tra tải sau khi mở quản trị
 
 - Bài tải chuẩn 100 người từ `eastus2` trên release `b61602f` đạt 3.400/3.400 kiểm tra và 0 lỗi trên 2.400 request. PostgreSQL đối chiếu 100 lượt duy nhất, 100 receipt, 600 đáp án đã xác nhận và 100 kết quả đúng. P50, p95, p99 đầu cuối lần lượt là 241,44 ms, 342,77 ms và 375,95 ms. P95 Nginx upstream là 104 ms tổng, 220 ms ở trang đề, 114 ms với join và replay, 20 ms với nộp bài. Kết quả vượt ngưỡng p95 300 ms. [Lần chạy chuẩn](https://github.com/Anpham120/Atlas-Quizz/actions/runs/48188829567/attempts/3)
+- Release `6148e12` bỏ qua ghi phiên PostgreSQL khi mở trang đề qua HTTPS với Fetch Metadata. HTTP và client thiếu header tiếp tục nhận phiên và token CSRF Laravel. Kiểm tra trên staging xác nhận cả hai nhánh, trang đề vẫn trả `private, no-store`. `cargo fmt --check`, `cargo clippy`, 20 test Rust, release build, Chromium trên database fixture và `k6 inspect` đều qua.
+- Bài tải chuẩn sau tối ưu chạy từ `westus` với p50 184,51 ms, p95 244,75 ms, p99 332 ms và 0 lỗi trên 2.400 request. P95 upstream trang đề là 67 ms, p95 upstream tổng là 66 ms. Đạt 3.400/3.400 kiểm tra, đủ 100 lượt, 100 receipt, 600 đáp án đã xác nhận và 100 kết quả đúng. Hai lần chạy dùng vùng máy tải khác nhau. [Kết quả sau tối ưu](https://github.com/Anpham120/Atlas-Quizz/actions/runs/48277190221)
 
 ### Sao lưu tự động và diễn tập phục hồi
 
