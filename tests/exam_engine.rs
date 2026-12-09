@@ -157,18 +157,7 @@ async fn after_submit_stays_private_and_database_expiry_blocks_late_answers(app:
         .await
         .assert_dont_see("Lời giải kín");
 
-    db::query!("ALTER TABLE exam_attempts DISABLE TRIGGER attempt_guard")
-        .unprepared()
-        .await?;
-    db::query!(
-        "UPDATE exam_attempts SET started_at = clock_timestamp() - INTERVAL '2 minutes',
-         expires_at = clock_timestamp() - INTERVAL '1 minute' WHERE exam_attempts.id = {id}"
-    )
-    .update()
-    .await?;
-    db::query!("ALTER TABLE exam_attempts ENABLE TRIGGER attempt_guard")
-        .unprepared()
-        .await?;
+    move_deadline_to_past(id).await?;
     app::actions::answers::expire_due().await?;
     app.put(&target)
         .with_cookies_from(&join)
@@ -188,8 +177,80 @@ async fn after_submit_stays_private_and_database_expiry_blocks_late_answers(app:
     Ok(())
 }
 
+#[laravel::test]
+async fn save_replay_at_deadline_closes_attempt_before_acknowledging_saved_answer(
+    app: Application,
+) -> laravel::Result<()> {
+    let code = publish("instant", 1).await?;
+    let join = app
+        .post(format!("/api/v1/public/exams/{code}/join"))
+        .header("Idempotency-Key", "56".repeat(32))
+        .json(json!({"participant_name":"Thí sinh gửi lại"}))
+        .await;
+    join.assert_ok();
+    let id = join.json()["id"].as_i64().unwrap();
+    let chunk = app
+        .get(format!("/api/v1/attempts/{id}/questions"))
+        .with_cookies_from(&join)
+        .await;
+    chunk.assert_ok();
+    let questions = chunk.json();
+    let question = questions["entries"][0]["id"].as_i64().unwrap();
+    let option = questions["entries"][0]["options"][1]["id"].as_i64().unwrap();
+    let target = format!("/api/v1/attempts/{id}/answers/{question}");
+    let payload = json!({"selected_option_id":option,"revision":1});
+    let saved = app.put(&target).with_cookies_from(&join).json(&payload).await;
+    saved.assert_ok();
+    app.put(&target)
+        .with_cookies_from(&join)
+        .json(&payload)
+        .await
+        .assert_ok()
+        .assert_json(saved.json());
+
+    move_deadline_to_past(id).await?;
+    app.put(&target)
+        .with_cookies_from(&join)
+        .json(&payload)
+        .await
+        .assert_status(409);
+    let result = app
+        .get(format!("/api/v1/attempts/{id}/result"))
+        .with_cookies_from(&join)
+        .await;
+    result.assert_ok();
+    assert_eq!(result.json()["status"], "expired");
+    assert_eq!(result.json()["score"], "10.00");
+    app.put(&target)
+        .with_cookies_from(&join)
+        .json(&payload)
+        .await
+        .assert_ok()
+        .assert_json(saved.json());
+    app.put(&target).json(&payload).await.assert_not_found();
+    Ok(())
+}
+
+async fn move_deadline_to_past(id: i64) -> laravel::Result<()> {
+    db::query!("ALTER TABLE exam_attempts DISABLE TRIGGER attempt_guard")
+        .unprepared()
+        .await?;
+    db::query!(
+        "UPDATE exam_attempts SET started_at = clock_timestamp() - INTERVAL '2 minutes',
+         expires_at = clock_timestamp() - INTERVAL '1 minute' WHERE exam_attempts.id = {id}"
+    )
+    .update()
+    .await?;
+    db::query!("ALTER TABLE exam_attempts ENABLE TRIGGER attempt_guard")
+        .unprepared()
+        .await?;
+    Ok(())
+}
+
 async fn publish(mode: &str, minutes: i32) -> laravel::Result<String> {
-    app::actions::identity::bootstrap("teacher", "engine-fixture-password".into()).await?;
+    db::query!("INSERT INTO admin_accounts (id, username, password_hash) VALUES (1, 'teacher', '$argon2id$fixture')")
+        .insert()
+        .await?;
     let id = drafts::create("Đề kiểm thử trình thi", drafts::Source::Txt).await?;
     let questions = imports::parse("Câu 1: Hai?\nA. Một\n*B. Hai\nC. Ba\nD. Bốn\nGiải thích: Lời giải kín")
         .questions

@@ -129,8 +129,13 @@ pub async fn save(
     if revision <= 0 || (confirm && selected.is_none()) {
         return Err(abort_with(422, "Đáp án hoặc phiên bản lưu chưa hợp lệ."));
     }
+    let token_hash = digest_token(token);
+    if !confirm && let Some(answer) = saved_revision(id, &token_hash, question, selected, revision).await? {
+        return Ok(SavedAnswer { answer, feedback: None });
+    }
+
     let saved = db::transaction(async |_| {
-        let attempt = lock(id, token).await?;
+        let attempt = lock(id, &token_hash).await?;
         if attempt.expired {
             expire(id).await?;
             return Ok(None);
@@ -184,7 +189,7 @@ pub async fn save(
             Ok(Some(answer)) => Ok(Some(answer)),
             Ok(None) => Err(abort_with(422, "Câu hỏi hoặc lựa chọn không thuộc lượt thi.")),
             Err(error) => {
-                if lock(id, token).await?.expired {
+                if lock(id, &token_hash).await?.expired {
                     expire(id).await?;
                     return Ok(None);
                 }
@@ -198,8 +203,9 @@ pub async fn save(
 }
 
 pub async fn heartbeat(id: i64, token: &str) -> laravel::Result<()> {
+    let token_hash = digest_token(token);
     db::transaction(async |_| {
-        let attempt = lock(id, token).await?;
+        let attempt = lock(id, &token_hash).await?;
         if attempt.expired {
             expire(id).await?;
         } else if attempt.status == "in_progress" {
@@ -233,13 +239,31 @@ pub async fn expire_due() -> laravel::Result<()> {
     Ok(())
 }
 
-async fn lock(id: i64, token: &str) -> laravel::Result<LockedAttempt> {
-    let token = digest_token(token);
+async fn saved_revision(
+    id: i64,
+    token_hash: &[u8],
+    question: i64,
+    selected: Option<i64>,
+    revision: i64,
+) -> laravel::Result<Option<AnswerState>> {
+    db::query!(
+        "SELECT aa.selected_option_id, aa.revision, aa.confirmed_at IS NOT NULL AS confirmed
+         FROM exam_attempts a JOIN attempt_answers aa ON aa.attempt_id = a.id
+         WHERE a.id = {id} AND a.token_hash = {token_hash}
+           AND aa.exam_question_id = {question} AND aa.revision = {revision}
+           AND aa.selected_option_id IS NOT DISTINCT FROM {selected}
+           AND (a.status <> 'in_progress' OR a.expires_at IS NULL OR a.expires_at > clock_timestamp())"
+    )
+    .select_one_as()
+    .await
+}
+
+async fn lock(id: i64, token_hash: &[u8]) -> laravel::Result<LockedAttempt> {
     db::query!(
         "SELECT a.exam_version_id AS version_id, a.status, v.feedback_mode,
                 COALESCE(a.expires_at <= clock_timestamp() AND a.status = 'in_progress', false) AS expired
          FROM exam_attempts a JOIN exam_versions v ON v.id = a.exam_version_id
-         WHERE a.id = {id} AND a.token_hash = {token} FOR UPDATE OF a"
+         WHERE a.id = {id} AND a.token_hash = {token_hash} FOR UPDATE OF a"
     )
     .select_one_as()
     .await?
