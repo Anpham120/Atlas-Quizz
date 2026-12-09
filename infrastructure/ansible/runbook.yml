@@ -1,0 +1,5 @@
+---
+- ansible.builtin.import_playbook: site.yml
+  vars:
+    atlas_run_remotely: true
+    atlas_default_operation: deploy

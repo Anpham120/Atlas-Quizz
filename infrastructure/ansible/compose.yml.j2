@@ -1,0 +1,64 @@
+x-atlas-environment: &app-environment
+    APP_NAME: Atlas Quizz
+    APP_ENV: ${AQ_MANAGED_ENV}
+    APP_DEBUG: 'false'
+    APP_KEY: ${AQ_MANAGED_APP_KEY}
+    APP_URL: ${AQ_MANAGED_URL}
+    SERVER_HOST: 127.0.0.1
+    SERVER_PORT: ${AQ_MANAGED_APP_PORT}
+    DB_CONNECTION: postgres
+    DB_MAX_CONNECTIONS: '8'
+    SESSION_COOKIE: ${AQ_MANAGED_SESSION_COOKIE}
+    DATABASE_URL: ${AQ_MANAGED_RUNTIME_URL}
+    ATLAS_TRUST_LOCAL_PROXY: ${AQ_MANAGED_TRUST_PROXY}
+    ATLAS_JOIN_LOCAL_QUOTA: 'true'
+    ATLAS_LOCAL_MCP: 'false'
+    ATLAS_MCP_OAUTH_ISSUER: ${AQ_MANAGED_MCP_ISSUER:-}
+    ATLAS_MCP_INTROSPECTION_URL: ${AQ_MANAGED_MCP_INTROSPECTION:-}
+    ATLAS_MCP_INTROSPECTION_SECRET: ${AQ_MANAGED_MCP_SECRET:-}
+    ATLAS_LOCAL_METRICS: 'false'
+    INERTIA_SSR: 'false'
+
+x-atlas-app: &app
+    image: ${AQ_MANAGED_IMAGE}
+    pull_policy: never
+    network_mode: host
+    working_dir: /app
+    user: '65534:65534'
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    entrypoint: [/app/atlas-quizz]
+
+services:
+    postgres:
+        image: postgres:17.12
+        restart: unless-stopped
+        environment:
+            POSTGRES_DB: atlas_quizz
+            POSTGRES_PASSWORD: ${AQ_MANAGED_POSTGRES_PASSWORD}
+            ATLAS_ROLE_PASSWORD: ${AQ_MANAGED_ROLE_PASSWORD}
+        ports:
+            - '127.0.0.1:${AQ_MANAGED_DB_PORT}:5432'
+        volumes:
+            - postgres:/var/lib/postgresql/data
+        healthcheck:
+            test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres, -d, atlas_quizz]
+            interval: 2s
+            timeout: 3s
+            retries: 30
+
+    app:
+        <<: *app
+        restart: unless-stopped
+        environment: *app-environment
+
+    migrate:
+        <<: *app
+        profiles: [operations]
+        environment:
+            <<: *app-environment
+            DATABASE_URL: ${AQ_MANAGED_MIGRATION_URL}
+
+volumes:
+    postgres:

@@ -1,0 +1,14 @@
+.git
+.env
+.env.*
+!.env.example
+.codex-attachments
+.atlas-artifacts
+.atlas-deploy
+backups
+node_modules
+target
+public/build
+public/hot
+.cargo/config.local.toml
+infrastructure/ansible/inventory.local.yml

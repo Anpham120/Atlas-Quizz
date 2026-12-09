@@ -1,7 +1,7 @@
 import { Head, useForm } from '@inertiajs/react';
 import { BookOpen, ClipboardCheck, Clock, LogOut, Users } from 'lucide-react';
 import { Button } from '../../components/ui/button';
-import AtlasLayout from '../../layouts/atlas-layout';
+import TeacherLayout from '../../layouts/teacher-layout';
 
 interface Props {
     username: string;
@@ -23,7 +23,8 @@ export default function Overview({ username, overview }: Props) {
     ];
 
     return (
-        <AtlasLayout
+        <TeacherLayout
+            active="/admin"
             action={
                 <Button variant="outline" disabled={logout.processing} onClick={() => logout.post('/admin/logout')}>
                     <LogOut size={17} aria-hidden="true" /> Đăng xuất
@@ -44,6 +45,6 @@ export default function Overview({ username, overview }: Props) {
                     </div>
                 ))}
             </dl>
-        </AtlasLayout>
+        </TeacherLayout>
     );
 }

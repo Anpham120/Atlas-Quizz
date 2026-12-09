@@ -1,6 +1,9 @@
 # Rust
 /target
 
+# Python
+__pycache__/
+
 # Node and Vite
 /node_modules
 /.vite
@@ -17,3 +20,9 @@
 /.cargo/config.local.toml
 
 /.env.testing
+
+# Local deployment artifacts and private database snapshots
+/.atlas-artifacts/
+/.atlas-deploy/
+/backups/
+/infrastructure/ansible/inventory.local.yml

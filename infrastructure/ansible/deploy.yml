@@ -1,0 +1,278 @@
+---
+- name: Kiểm tra cấu hình triển khai
+  ansible.builtin.assert:
+    that:
+      - atlas_app_port is match('^[0-9]{1,5}$') and 1024 <= atlas_app_port | int <= 65535
+      - atlas_db_port is match('^[0-9]{1,5}$') and 1024 <= atlas_db_port | int <= 65535
+      - atlas_app_port | int != atlas_db_port | int
+      - atlas_url is match('^https?://[a-zA-Z0-9.-]+(:[0-9]{1,5})?$')
+      - atlas_url.startswith('https://') or atlas_url == 'http://127.0.0.1:' ~ atlas_app_port
+      - atlas_operation != 'restore' or not atlas_existing.stat.exists
+      - atlas_operation != 'restore' or atlas_snapshot_request | length > 0
+    fail_msg: Kiểm tra địa chỉ, cổng và tên instance. Phục hồi cần một instance trống.
+
+- name: Kiểm tra cấu hình OAuth nếu bật Atlas Connect
+  ansible.builtin.assert:
+    that:
+      - atlas_url.startswith('https://')
+      - atlas_oauth_issuer is match('^https://[a-zA-Z0-9.-]+(:[0-9]+)?/[a-zA-Z0-9._/-]+$')
+      - atlas_oauth_introspection.startswith(atlas_oauth_issuer ~ '/')
+      - atlas_oauth_introspection is match('^https://[a-zA-Z0-9.-]+(:[0-9]+)?/[a-zA-Z0-9._/-]+$')
+      - atlas_oauth_secret is match('^[a-zA-Z0-9_-]{32,128}$')
+    fail_msg: Kiểm tra địa chỉ HTTPS của issuer và biến ATLAS_MCP_INTROSPECTION_SECRET trên máy điều khiển.
+  when: (atlas_oauth_issuer | length > 0) or (atlas_oauth_introspection | length > 0)
+
+- name: Xác định commit nguồn trên máy điều khiển
+  ansible.builtin.command:
+    argv: [git, -C, "{{ atlas_controller_root }}", rev-parse, --verify, HEAD]
+  register: atlas_source_revision
+  delegate_to: localhost
+  become: false
+  changed_when: false
+
+- name: Tính định danh của mã nguồn ứng dụng
+  ansible.builtin.command:
+    argv: [python3, "{{ playbook_dir }}/../docker/source.py", "{{ atlas_source_revision.stdout }}", --repo, "{{ atlas_controller_root }}"]
+  register: atlas_source_fingerprint
+  delegate_to: localhost
+  become: false
+  changed_when: false
+
+- name: Xác định image cần triển khai
+  ansible.builtin.set_fact:
+    atlas_source_id: "{{ atlas_source_fingerprint.stdout }}"
+    atlas_requested_image: "{{ atlas_image | default(atlas_registry_repo ~ ':src-' ~ atlas_source_fingerprint.stdout) }}"
+
+- name: Xác nhận tên image được chọn
+  ansible.builtin.assert:
+    that:
+      - atlas_requested_image is match('^' ~ (atlas_registry_repo | regex_escape) ~ '(:[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}|@sha256:[0-9a-f]{64})$')
+    quiet: true
+
+- name: Kiểm tra volume của instance mới
+  ansible.builtin.command:
+    argv: [docker, volume, ls, --quiet, --filter, "label=com.docker.compose.project={{ atlas_project }}"]
+  register: atlas_orphan_volumes
+  changed_when: false
+  when: not atlas_existing.stat.exists
+
+- name: Xác nhận instance mới không có volume cũ
+  ansible.builtin.assert:
+    that: not atlas_orphan_volumes.stdout
+    fail_msg: Docker có volume của instance này nhưng thiếu cấu hình quản lý. Hãy kiểm tra volume trước khi tiếp tục.
+  when: not atlas_existing.stat.exists
+
+- name: Kiểm tra cấu hình đang hoạt động
+  ansible.builtin.stat:
+    path: "{{ atlas_runtime_dir }}/runtime.env"
+  register: atlas_previous
+
+- name: Áp dụng image triển khai
+  vars:
+    atlas_restore_source: "{{ (atlas_workspace.path ~ '/snapshot.tar.gz') if atlas_remote else atlas_controller_snapshot }}"
+  block:
+    - name: Tạo thư mục thử giải nén bản sao lưu
+      ansible.builtin.tempfile:
+        state: directory
+        path: "{{ atlas_root }}/.atlas-deploy"
+        prefix: .restore-
+      register: atlas_restore_dir
+      when: atlas_operation == 'restore'
+
+    - name: Chuyển bản sao lưu đến VPS
+      ansible.builtin.copy:
+        src: "{{ atlas_controller_snapshot }}"
+        dest: "{{ atlas_restore_source }}"
+        mode: '0600'
+      when: atlas_remote and atlas_operation == 'restore'
+
+    - name: Xác minh toàn bộ checksum của bản sao lưu
+      ansible.builtin.command:
+        argv:
+          - python3
+          - "{{ atlas_snapshot_script }}"
+          - extract
+          - "{{ atlas_restore_source }}"
+          - "{{ atlas_restore_dir.path }}"
+      when: atlas_operation == 'restore'
+
+    - name: Tìm digest image kèm bản sao lưu
+      ansible.builtin.stat:
+        path: "{{ atlas_restore_dir.path }}/image-ref"
+      register: atlas_snapshot_image_file
+      when: atlas_operation == 'restore' and atlas_image is not defined
+
+    - name: Đọc digest image kèm bản sao lưu
+      ansible.builtin.slurp:
+        src: "{{ atlas_restore_dir.path }}/image-ref"
+      register: atlas_snapshot_image_content
+      when: atlas_snapshot_image_file.stat.exists | default(false)
+
+    - name: Chọn lại đúng image của bản sao lưu
+      ansible.builtin.set_fact:
+        atlas_requested_image: "{{ atlas_snapshot_image_content.content | b64decode | trim }}"
+      when: atlas_snapshot_image_file.stat.exists | default(false)
+
+    - name: Kiểm tra registry của image kèm bản sao lưu
+      ansible.builtin.assert:
+        that: atlas_requested_image is match('^' ~ (atlas_registry_repo | regex_escape) ~ '@sha256:[0-9a-f]{64}$')
+        fail_msg: Cần cấu hình registry phù hợp với digest trong bản sao lưu.
+      when: atlas_snapshot_image_file.stat.exists | default(false)
+
+    - name: Tạo thư mục quản lý instance
+      ansible.builtin.file:
+        path: "{{ atlas_state }}"
+        state: directory
+        mode: '0700'
+
+    - name: Tạo vùng cấu hình cho lần triển khai
+      ansible.builtin.tempfile:
+        state: directory
+        path: "{{ atlas_state }}"
+        prefix: .runtime-
+      register: atlas_candidate_dir
+
+    - name: Chọn image từ registry hoặc bản build dự phòng
+      ansible.builtin.include_tasks: select-image.yml
+
+    - name: Khôi phục khóa ứng dụng
+      ansible.builtin.copy:
+        src: "{{ atlas_restore_dir.path }}/app-key"
+        dest: "{{ atlas_state }}/app-key"
+        mode: '0600'
+        remote_src: true
+      no_log: true
+      when: atlas_operation == 'restore'
+
+    - name: Tạo bí mật cho instance mới
+      ansible.builtin.copy:
+        content: "{{ item.value }}\n"
+        dest: "{{ atlas_state }}/{{ item.name }}"
+        mode: '0600'
+        force: false
+      loop:
+        - name: app-key
+          value: "base64:{{ lookup('ansible.builtin.password', '/dev/null length=32 chars=ascii_letters,digits') | b64encode }}"
+        - name: postgres-password
+          value: "{{ lookup('ansible.builtin.password', '/dev/null length=40 chars=ascii_letters,digits') }}"
+        - name: app-db-password
+          value: "{{ lookup('ansible.builtin.password', '/dev/null length=40 chars=ascii_letters,digits') }}"
+      no_log: true
+
+    - name: Đọc bí mật của instance từ máy đích
+      ansible.builtin.slurp:
+        src: "{{ atlas_state }}/{{ item }}"
+      loop: [app-key, postgres-password, app-db-password]
+      register: atlas_secrets
+      no_log: true
+
+    - name: Cài cấu hình Docker Compose
+      ansible.builtin.template:
+        src: compose.yml.j2
+        dest: "{{ atlas_candidate_dir.path }}/compose.yml"
+        mode: '0600'
+
+    - name: Tạo cấu hình candidate
+      ansible.builtin.include_tasks: candidate-env.yml
+
+    - name: Khởi động PostgreSQL
+      ansible.builtin.command:
+        argv: "{{ atlas_candidate + ['up', '--detach', '--wait', '--wait-timeout', '90', 'postgres'] }}"
+      register: atlas_postgres_up
+      changed_when: "'Created' in atlas_postgres_up.stderr or 'Started' in atlas_postgres_up.stderr"
+
+    - name: Phục hồi PostgreSQL trong một giao dịch
+      ansible.builtin.command:
+        argv:
+          - python3
+          - "{{ atlas_snapshot_script }}"
+          - restore
+          - "{{ atlas_state }}"
+          - "{{ atlas_project }}"
+          - "{{ atlas_restore_dir.path }}/database.dump"
+          - --runtime-dir
+          - "{{ atlas_candidate_dir.path }}"
+      when: atlas_operation == 'restore'
+
+    - name: Chạy migration
+      ansible.builtin.command:
+        argv: "{{ atlas_candidate + ['run', '--rm', '-T', '--no-deps', 'migrate', 'migrate', '--force'] }}"
+      register: atlas_migrations
+      changed_when: "'No pending migrations' not in (atlas_migrations.stdout ~ atlas_migrations.stderr)"
+
+    - name: Cấp quyền tối thiểu cho kết nối ứng dụng
+      ansible.builtin.command:
+        argv: "{{ atlas_candidate + ['exec', '-T', '--user', 'postgres', 'postgres', 'psql', '-X', '-q', '-U', 'postgres', '-d', 'atlas_quizz', '-v', 'ON_ERROR_STOP=1'] }}"
+        stdin: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/grants.sql') }}"
+      changed_when: false
+      no_log: true
+
+    - name: Khởi động và xác minh ứng dụng
+      block:
+        - name: Khởi động ứng dụng với image đã chọn
+          ansible.builtin.include_tasks: start-app.yml
+      rescue:
+        - name: Xác nhận bản build dự phòng khớp với migration đã chạy
+          ansible.builtin.assert:
+            that:
+              - atlas_registry_selected and atlas_app_source == atlas_source_id
+              - not atlas_release_override
+            fail_msg: Ứng dụng chưa sẵn sàng. Cần cùng mã nguồn để thay image sau migration.
+
+        - name: Build image cùng mã nguồn khi image registry không khởi động được
+          ansible.builtin.include_tasks: build-image.yml
+
+        - name: Cập nhật candidate với image dự phòng
+          ansible.builtin.include_tasks: candidate-env.yml
+
+        - name: Thử khởi động một lần với image dự phòng
+          ansible.builtin.include_tasks: start-app.yml
+
+    - name: Ghi nhận cấu hình đã nghiệm thu
+      ansible.builtin.command:
+        argv: [python3, "{{ atlas_snapshot_script }}", activate, "{{ atlas_state }}", "{{ atlas_candidate_dir.path }}"]
+      register: atlas_activated
+
+    - name: Hiển thị địa chỉ triển khai
+      ansible.builtin.debug:
+        msg: "Atlas Quizz đã sẵn sàng tại {{ atlas_url }}{{ ' trên VPS' if atlas_remote else '' }}, image {{ atlas_app_image }}."
+
+  rescue:
+    - name: Kiểm tra cấu hình candidate
+      ansible.builtin.stat:
+        path: "{{ atlas_candidate_dir.path }}/runtime.env"
+      register: atlas_failed_candidate
+      when: atlas_candidate_dir.path is defined
+
+    - name: Khởi động lại ứng dụng với cấu hình trước
+      ansible.builtin.command:
+        argv: "{{ atlas_compose + ['up', '--detach', 'postgres', 'app'] }}"
+      when: atlas_previous.stat.exists and (atlas_failed_candidate.stat.exists | default(false))
+
+    - name: Dọn tài nguyên của lần khởi tạo thất bại
+      ansible.builtin.command:
+        argv: "{{ atlas_candidate + ['down', '--volumes'] }}"
+      when: not atlas_existing.stat.exists and (atlas_failed_candidate.stat.exists | default(false))
+
+    - name: Dọn thư mục của lần khởi tạo thất bại
+      ansible.builtin.file:
+        path: "{{ atlas_state }}"
+        state: absent
+      when: not atlas_existing.stat.exists
+
+    - name: Báo triển khai chưa thành công
+      ansible.builtin.fail:
+        msg: "Triển khai chưa thành công ở bước {{ ansible_failed_task.name }}."
+
+  always:
+    - name: Dọn thư mục giải nén bản sao lưu
+      ansible.builtin.file:
+        path: "{{ atlas_restore_dir.path }}"
+        state: absent
+      when: atlas_restore_dir.path is defined
+
+    - name: Dọn candidate chưa được áp dụng
+      ansible.builtin.file:
+        path: "{{ atlas_candidate_dir.path }}"
+        state: absent
+      when: atlas_candidate_dir.path is defined and atlas_activated.rc | default(1) != 0

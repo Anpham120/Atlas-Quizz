@@ -1,3 +1,11 @@
 pub mod admin;
+pub mod attempts;
+pub mod connections;
+pub mod drafts;
+pub mod exams;
 pub mod home;
+pub mod imports;
+pub mod participant_leaderboard;
+pub mod questions;
+pub mod results;
 pub mod teacher_sessions;

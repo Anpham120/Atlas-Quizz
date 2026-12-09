@@ -1,0 +1,22 @@
+﻿
+Câu 1: Hai dòng và Markdown **đậm**
+  đoạn tiếp theo
+```text
+A. Dòng bên trong code
+Câu 20: Cũng ở trong code
+```
+A. 1
+* B) 2
+C. 3
+D. 4
+Giải thích: Công thức $1+1$.
+$$
+A. trong khối công thức
+$$
+Dòng giải thích tiếp theo.
+
+Question 2. Câu khác
+*A. Một
+B. Hai
+C. Ba
+D. Bốn

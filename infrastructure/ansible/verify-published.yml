@@ -1,0 +1,38 @@
+---
+- name: Xác định image trước khi dọn instance
+  ansible.builtin.include_tasks: active-image.yml
+
+- name: Tìm digest đã xuất bản của image nội bộ
+  ansible.builtin.stat:
+    path: "{{ atlas_state }}/published-image.json"
+  register: atlas_published_file
+  when: not atlas_active_in_registry
+
+- name: Yêu cầu xuất bản image trước khi dọn
+  ansible.builtin.assert:
+    that: atlas_published_file.stat.exists
+    fail_msg: Hãy chạy publish cho image dự phòng hoặc triển khai lại với image từ GHCR trước khi cleanup.
+  when: not atlas_active_in_registry
+
+- name: Đọc digest đã xuất bản
+  ansible.builtin.slurp:
+    src: "{{ atlas_state }}/published-image.json"
+  register: atlas_published_file_data
+  when: not atlas_active_in_registry
+
+- name: Xác nhận digest thuộc đúng image đang dùng
+  ansible.builtin.assert:
+    that: (atlas_published_file_data.content | b64decode | from_json).image_id == atlas_active_id
+    fail_msg: Image hiện tại đã đổi. Hãy xác minh và xuất bản bản đang dùng trước khi cleanup.
+  when: not atlas_active_in_registry
+
+- name: Kiểm chứng image có thể tải lại từ registry
+  ansible.builtin.include_tasks: pull-image.yml
+  vars:
+    atlas_pull_target: "{{ atlas_active_image if atlas_active_in_registry else (atlas_published_file_data.content | b64decode | from_json).registry_image }}"
+
+- name: Tránh dọn khi registry trả image khác
+  ansible.builtin.assert:
+    that: atlas_resolved_id == atlas_active_id
+    fail_msg: Image trên registry không khớp image hiện tại.
+    quiet: true

@@ -4,3 +4,5 @@
 *.html diff=html
 *.md diff=markdown
 *.rs diff=rust
+
+tests/fixtures/import-valid.txt -text whitespace=cr-at-eol

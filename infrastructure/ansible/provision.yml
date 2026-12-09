@@ -1,0 +1,84 @@
+---
+- name: Kiểm tra Ubuntu và bootstrap Python trước khi chạy module
+  ansible.builtin.raw: |
+    set -eu
+    . /etc/os-release
+    if [ "$ID:$VERSION_ID" != ubuntu:24.04 ]; then
+        printf '%s\n' 'Provisioning yêu cầu Ubuntu 24.04 LTS.' >&2
+        exit 1
+    fi
+    if ! /usr/bin/python3 -c 'import apt, sys; assert sys.version_info >= (3, 12)' 2>/dev/null; then
+        apt-get update
+        DEBIAN_FRONTEND=noninteractive apt-get install -y python3 python3-apt
+        printf '%s\n' ATLAS_PYTHON_INSTALLED
+    fi
+  register: atlas_python_bootstrap
+  changed_when: "'ATLAS_PYTHON_INSTALLED' in atlas_python_bootstrap.stdout"
+
+- name: Kiểm tra Docker Engine hiện có
+  ansible.builtin.command:
+    argv: [docker, --version]
+  register: atlas_docker_cli
+  changed_when: false
+  failed_when: false
+
+- name: Cài Docker Engine và Compose v2 từ Ubuntu
+  ansible.builtin.apt:
+    name: [ca-certificates, docker.io, docker-compose-v2]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  when: atlas_docker_cli.rc | default(1) != 0
+  register: atlas_docker_install
+
+- name: Kiểm tra Compose v2 hiện có
+  ansible.builtin.command:
+    argv: [docker, compose, version]
+  register: atlas_compose_cli
+  changed_when: false
+  failed_when: false
+
+- name: Kiểm tra nguồn gói Docker hiện có
+  ansible.builtin.package_facts:
+    manager: apt
+  when: atlas_compose_cli.rc | default(1) != 0
+
+- name: Cài Compose tương ứng với bộ Docker hiện có
+  ansible.builtin.apt:
+    name: "{{ 'docker-compose-plugin' if 'docker-ce-cli' in ansible_facts.packages else 'docker-compose-v2' }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  when: atlas_compose_cli.rc | default(1) != 0
+
+- name: Cài công cụ cần cho quản trị từ xa
+  ansible.builtin.apt:
+    name: [ca-certificates, python3-pexpect]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Kiểm tra Docker daemon
+  ansible.builtin.command:
+    argv: [docker, info, --format, "{{ '{{.ServerVersion}}' }}"]
+  register: atlas_docker_daemon
+  changed_when: false
+  failed_when: false
+
+- name: Bật Docker trên VPS
+  ansible.builtin.systemd_service:
+    name: docker
+    state: started
+    enabled: true
+  when: atlas_docker_install is changed or atlas_docker_daemon.rc != 0
+
+- name: Chuẩn bị thư mục quản lý riêng
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+  loop:
+    - "{{ atlas_root }}"
+    - "{{ atlas_root }}/.atlas-deploy"

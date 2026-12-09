@@ -1,0 +1,40 @@
+---
+- name: Xác minh image đã có trên registry trước khi dừng ứng dụng
+  ansible.builtin.include_tasks: verify-published.yml
+
+- name: Kiểm tra ứng dụng có đang chạy
+  ansible.builtin.command:
+    argv: "{{ atlas_compose + ['ps', '--status', 'running', '--services', 'app'] }}"
+  register: atlas_app_before_cleanup
+  changed_when: false
+
+- name: Tạm dừng ghi dữ liệu và tạo bản sao lưu cuối
+  block:
+    - name: Dừng ứng dụng trước khi chụp bản sao cuối
+      ansible.builtin.command:
+        argv: "{{ atlas_compose + ['stop', 'app'] }}"
+      when: "'app' in atlas_app_before_cleanup.stdout_lines"
+
+    - name: Sao lưu trước khi xóa volume
+      ansible.builtin.include_tasks: backup.yml
+      vars:
+        atlas_snapshot_image: "{{ atlas_resolved_image }}"
+
+  rescue:
+    - name: Chạy lại ứng dụng nếu bản sao lưu thất bại
+      ansible.builtin.command:
+        argv: "{{ atlas_compose + ['up', '--detach', 'app'] }}"
+      when: "'app' in atlas_app_before_cleanup.stdout_lines"
+
+    - name: Dừng quy trình dọn dẹp
+      ansible.builtin.fail:
+        msg: Chưa tạo được bản sao lưu hợp lệ. Volume PostgreSQL vẫn được giữ.
+
+- name: Xóa container, network và volume của instance
+  ansible.builtin.command:
+    argv: "{{ atlas_compose + ['down', '--volumes'] }}"
+
+- name: Xóa cấu hình và release đã bung trên VPS
+  ansible.builtin.file:
+    path: "{{ atlas_state }}"
+    state: absent

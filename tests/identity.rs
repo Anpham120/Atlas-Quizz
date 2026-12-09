@@ -117,3 +117,45 @@ async fn repeated_logins_are_throttled(app: Application) {
         .assert_status(429)
         .assert_header_present("Retry-After");
 }
+
+#[laravel::test]
+async fn changing_teacher_password_revokes_previous_sessions(app: Application) -> laravel::Result<()> {
+    const NEW_PASSWORD: &str = "atlas-rotated-passphrase";
+    assert!(app::actions::identity::bootstrap("teacher", TEST_PASSWORD.to_owned()).await?);
+
+    let previous_session = app
+        .post("/admin/login")
+        .form([("username", "teacher"), ("password", TEST_PASSWORD)])
+        .await;
+    previous_session.assert_redirect_to("/admin");
+
+    app.command("atlas:teacher-password")
+        .expects_password("Mật khẩu", NEW_PASSWORD)
+        .expects_password("Nhập lại mật khẩu", NEW_PASSWORD)
+        .await
+        .assert_successful()
+        .assert_output_missing(NEW_PASSWORD)
+        .assert_error_output_missing(NEW_PASSWORD);
+
+    app.get("/admin")
+        .with_cookies_from(&previous_session)
+        .await
+        .assert_redirect_to("/admin/login");
+    app.get("/api/v1/admin/questions")
+        .with_cookies_from(&previous_session)
+        .header("Accept", "application/json")
+        .await
+        .assert_unauthorized();
+    app.post("/admin/login")
+        .json(json!({ "username": "teacher", "password": TEST_PASSWORD }))
+        .await
+        .assert_unprocessable();
+
+    let current_session = app
+        .post("/admin/login")
+        .form([("username", "teacher"), ("password", NEW_PASSWORD)])
+        .await;
+    current_session.assert_redirect_to("/admin");
+    app.get("/admin").with_cookies_from(&current_session).await.assert_ok();
+    Ok(())
+}

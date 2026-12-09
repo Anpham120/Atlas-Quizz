@@ -1,0 +1,49 @@
+name: Atlas staging load test
+
+on:
+    push:
+        branches: [staging/atlas-load]
+    workflow_dispatch:
+        inputs:
+            suite:
+                type: choice
+                description: Workload suite
+                options: [standard, scenarios]
+                default: standard
+
+permissions:
+    contents: read
+
+concurrency:
+    group: atlas-staging-load
+
+jobs:
+    k6:
+        if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[run staging load]') || contains(github.event.head_commit.message, '[run staging scenarios]')
+        name: k6 (${{ matrix.workload }})
+        strategy:
+            fail-fast: false
+            max-parallel: 1
+            matrix:
+                workload: ${{ fromJSON((inputs.suite == 'scenarios' || contains(github.event.head_commit.message, '[run staging scenarios]')) && '["password","spike","timeout","reconnect"]' || '["standard"]') }}
+        runs-on: ubuntu-24.04
+        timeout-minutes: 12
+        env:
+            ATLAS_STAGING_URL: ${{ secrets.ATLAS_QUIZZ_STAGING_URL }}
+            ATLAS_STAGING_CODE: ${{ secrets[matrix.workload == 'password' && 'ATLAS_QUIZZ_PASSWORD_CODE' || matrix.workload == 'timeout' && 'ATLAS_QUIZZ_TIMEOUT_CODE' || 'ATLAS_QUIZZ_STAGING_CODE'] }}
+            ATLAS_EXAM_PASSWORD: ${{ matrix.workload == 'password' && secrets.ATLAS_QUIZZ_EXAM_PASSWORD || '' }}
+            ATLAS_ALLOW_LOAD: staging
+            ATLAS_WORKLOAD: ${{ matrix.workload }}
+            ATLAS_VUS: ${{ matrix.workload == 'password' && '2' || matrix.workload == 'timeout' && '10' || '100' }}
+        steps:
+            - uses: actions/checkout@v7
+            - name: Verify staging HTTPS and database readiness
+              run: curl --fail --silent --show-error --max-time 20 "$ATLAS_STAGING_URL/readyz" | jq -e '.ready == true'
+            - name: Run staged exam workload
+              env:
+                  ATLAS_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+              run: |
+                  docker run --rm -v "$PWD/load-tests:/scripts:ro" \
+                      -e ATLAS_STAGING_URL -e ATLAS_STAGING_CODE -e ATLAS_ALLOW_LOAD -e ATLAS_RUN_ID \
+                      -e ATLAS_WORKLOAD -e ATLAS_VUS -e ATLAS_EXAM_PASSWORD \
+                      grafana/k6:2.4.0 run /scripts/exam.js

@@ -1,0 +1,17 @@
+---
+atlas_vps:
+  hosts:
+    atlas:
+      ansible_host: 192.0.2.25
+      ansible_user: ubuntu
+      ansible_port: 22
+      ansible_ssh_private_key_file: ~/.ssh/id_ed25519
+      # atlas_target_instance: default
+      # atlas_target_app_port: 18025
+      # atlas_target_db_port: 55433
+      # atlas_target_url: https://quizz.example.com
+      # atlas_target_oauth_issuer: https://quizz.example.com/atlas-oauth/realms/atlas-connect
+      # atlas_target_oauth_introspection: https://quizz.example.com/atlas-oauth/realms/atlas-connect/protocol/openid-connect/token/introspect
+      # atlas_image: ghcr.io/anpham120/atlas-quizz@sha256:...
+      # atlas_release_bundle: /path/to/atlas-quizz-linux.tar.gz
+      # atlas_build_jobs: 2

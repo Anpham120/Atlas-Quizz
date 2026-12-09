@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+usage() {
+    cat <<'HELP'
+./atlas --inventory inventory.yml [--ask-become-pass] <lệnh>
+./atlas package [release.tar.gz]
+./atlas deploy [release.tar.gz]
+./atlas teacher
+./atlas backup
+./atlas publish
+./atlas cleanup
+./atlas restore backup.tar.gz [release.tar.gz]
+HELP
+}
+
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+cd "$root"
+default_release="$root/.atlas-artifacts/atlas-quizz-linux.tar.gz"
+inventory_args=(-i localhost, -c local)
+export ATLAS_REMOTE=0
+if [[ ${1:-} == --inventory ]]; then
+    (($# >= 3)) || { usage >&2; exit 2; }
+    inventory_args=(-i "$(realpath -e -- "$2")")
+    export ATLAS_REMOTE=1
+    shift 2
+    if [[ ${1:-} == --ask-become-pass ]]; then
+        inventory_args+=(--ask-become-pass)
+        shift
+    fi
+fi
+operation=${1:-help}
+if (($#)); then shift; fi
+
+package() {
+    local output temporary
+    output=$(realpath -m -- "$1")
+    mkdir -p -- "$(dirname -- "$output")"
+    npm ci
+    npm run build
+    cargo build --locked --release --target-dir target
+    temporary=$(mktemp -- "${output}.XXXXXXXX")
+    if ! tar -czf "$temporary" -C target/release atlas-quizz -C "$root" resources/views public/build public/atlas.svg public/fonts; then
+        rm -f -- "$temporary"
+        return 1
+    fi
+    mv -T -- "$temporary" "$output"
+    printf 'Gói triển khai: %s\n' "$output"
+}
+
+case "$operation" in
+    package)
+        (($# <= 1)) || { usage >&2; exit 2; }
+        package "${1:-$default_release}"
+        exit ;;
+    deploy) (($# <= 1)) || { usage >&2; exit 2; } ;;
+    restore) (($# >= 1 && $# <= 2)) || { usage >&2; exit 2; } ;;
+    teacher|backup|publish|cleanup) (($# == 0)) || { usage >&2; exit 2; } ;;
+    help|-h|--help) usage; exit ;;
+    *) usage >&2; exit 2 ;;
+esac
+
+instance=${ATLAS_INSTANCE:-default}
+[[ $instance =~ ^[a-z][a-z0-9-]{0,24}$ ]] || { printf 'ATLAS_INSTANCE không hợp lệ.\n' >&2; exit 2; }
+export ATLAS_OPERATION="$operation"
+export ATLAS_INSTANCE="$instance"
+export ATLAS_MANAGED_DIR="$root/.atlas-deploy/$instance"
+project_hash=$(printf '%s' "$ATLAS_MANAGED_DIR" | sha256sum)
+export ATLAS_COMPOSE_PROJECT="atlas-quizz-${project_hash:0:16}"
+
+if [[ -L "$root/.atlas-deploy" ]]; then
+    printf 'Thư mục quản lý .atlas-deploy phải nằm trong repo.\n' >&2
+    exit 1
+fi
+mkdir -p -- "$root/.atlas-deploy"
+exec {lock_fd}>"$root/.atlas-deploy/$instance.lock"
+flock -n "$lock_fd" || { printf 'Một lệnh Atlas khác đang chạy trên bản này.\n' >&2; exit 1; }
+
+if [[ $operation == teacher && $ATLAS_REMOTE == 0 ]]; then
+    runtime_dir="$ATLAS_MANAGED_DIR"
+    if [[ -L $runtime_dir/current ]]; then runtime_dir="$runtime_dir/current"; fi
+    exec docker compose --project-name "$ATLAS_COMPOSE_PROJECT" \
+        --project-directory "$ATLAS_MANAGED_DIR" \
+        --env-file "$runtime_dir/runtime.env" -f "$runtime_dir/compose.yml" \
+        run --rm --no-deps migrate atlas:teacher
+fi
+
+command -v ansible-playbook >/dev/null || { printf 'Cần cài ansible-core trên máy chạy lệnh.\n' >&2; exit 1; }
+if [[ $operation == restore ]]; then
+    export ATLAS_SNAPSHOT
+    ATLAS_SNAPSHOT=$(realpath -e -- "$1")
+    shift
+fi
+if [[ $operation == deploy || $operation == restore ]]; then
+    if (($#)); then
+        export ATLAS_RELEASE_BUNDLE
+        ATLAS_RELEASE_BUNDLE=$(realpath -e -- "$1")
+    fi
+fi
+
+exec ansible-playbook "${inventory_args[@]}" infrastructure/ansible/site.yml

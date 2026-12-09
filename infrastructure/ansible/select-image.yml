@@ -1,0 +1,26 @@
+---
+- name: Ưu tiên image đã xuất bản
+  block:
+    - name: Tải và kiểm tra image đã xuất bản
+      ansible.builtin.include_tasks: pull-image.yml
+      vars:
+        atlas_pull_target: "{{ atlas_requested_image }}"
+
+    - name: Xác nhận tag nguồn thuộc đúng bản đang triển khai
+      ansible.builtin.assert:
+        that: atlas_requested_image != atlas_registry_repo ~ ':src-' ~ atlas_source_id or atlas_resolved_source == atlas_source_id
+        quiet: true
+
+    - name: Chọn image đã xuất bản
+      ansible.builtin.set_fact:
+        atlas_app_image: "{{ atlas_resolved_image }}"
+        atlas_app_source: "{{ atlas_resolved_source }}"
+        atlas_registry_selected: true
+
+  rescue:
+    - name: Dùng phương án build tại VPS
+      ansible.builtin.debug:
+        msg: "Image {{ atlas_requested_image }} chưa tải được hoặc chưa chạy qua kiểm tra. Đang chuẩn bị image dự phòng."
+
+    - name: Build image dự phòng
+      ansible.builtin.include_tasks: build-image.yml

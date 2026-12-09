@@ -1,0 +1,11 @@
+---
+- name: Ghi cấu hình và image candidate
+  ansible.builtin.template:
+    src: runtime.env.j2
+    dest: "{{ atlas_candidate_dir.path }}/runtime.env"
+    mode: '0600'
+  vars:
+    atlas_app_key: "{{ atlas_secrets.results[0].content | b64decode | trim }}"
+    atlas_postgres_password: "{{ atlas_secrets.results[1].content | b64decode | trim }}"
+    atlas_role_password: "{{ atlas_secrets.results[2].content | b64decode | trim }}"
+  no_log: true
