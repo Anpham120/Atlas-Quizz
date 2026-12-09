@@ -8,11 +8,15 @@ use crate::http::handlers::{
     admin, attempts, connections, drafts, exams, home, imports, participant_leaderboard, questions, results,
     teacher_sessions,
 };
-use crate::http::middleware::{limit_exam_joins, participant_csrf, participant_session};
+use crate::http::middleware::{limit_exam_joins, participant_csrf, participant_entry_session, participant_session};
 
 pub fn routes(route: &mut Router) {
     route.get("/", home::show);
-    route.get("/q/{code}", home::details);
+    route
+        .get("/q/{code}", home::details)
+        .without_middleware::<StartSession>()
+        .without_middleware::<PreventRequestForgery>()
+        .middleware((participant_entry_session, participant_csrf));
     route.get("/exam/{id}", attempts::show);
     route.get("/result/{id}", attempts::result);
     route.get("/result/{id}/leaderboard", participant_leaderboard::show);

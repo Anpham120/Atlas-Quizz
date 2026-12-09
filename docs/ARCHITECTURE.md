@@ -36,7 +36,7 @@ Với lượt mới, PostgreSQL tạo lượt, ghi receipt và trả về thông
 
 Giới hạn vào đề công khai cập nhật bộ đếm PostgreSQL trong một câu lệnh. Với triển khai một tiến trình, `ATLAS_JOIN_LOCAL_QUOTA=true` chuyển bộ đếm công khai sang cache bộ nhớ của Laravel. Mỗi IP có 300 request trong một phút và nhận `429` khi vượt giới hạn. Giới hạn sai mật khẩu tiếp tục dùng bộ đếm PostgreSQL riêng theo IP và mã đề.
 
-API vào đề và API lượt làm không cần đọc hoặc ghi phiên web khi trình duyệt gửi `Sec-Fetch-Site: same-origin` qua HTTPS. Request ghi cần thêm `Origin` trùng origin ứng dụng. Các request khác chạy qua `StartSession` và kiểm tra CSRF của Laravel. Cookie lượt làm vẫn được giải mã và đối chiếu hash, đồng thời các trang Inertia và API quản trị vẫn dùng phiên PostgreSQL.
+Trang chỉ đọc `/q/{code}` bỏ qua phiên web khi request HTTPS có `Sec-Fetch-Site` hợp lệ. Với HTTP hoặc client thiếu header, trang vẫn cấp phiên và token CSRF Laravel. API vào đề và API lượt làm bỏ qua phiên web khi trình duyệt gửi `Sec-Fetch-Site: same-origin` qua HTTPS. Request ghi cần thêm `Origin` trùng origin ứng dụng. Các request khác chạy qua `StartSession` và kiểm tra CSRF của Laravel. Cookie lượt làm vẫn được giải mã và đối chiếu hash. Trang và API quản trị vẫn dùng phiên PostgreSQL.
 
 Autosave lưu hàng đợi chưa đồng bộ theo lượt trong IndexedDB. Server dùng revision và khóa hàng lượt làm để phối hợp lưu, xác nhận và nộp. Hạn dựa trên thời gian PostgreSQL, được kiểm tra ngay trong request và tác vụ Laravel chạy mỗi 5 giây. Khóa `SKIP LOCKED` cho phép chốt theo lô trong khi request đang xử lý lượt khác. Các view PostgreSQL tính kết quả và xếp hạng trên từng phiên bản. Giám sát dùng `last_seen_at` cùng polling có giới hạn.
 

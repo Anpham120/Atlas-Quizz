@@ -60,16 +60,15 @@ function demand(response, label, duration) {
 
 export default function ({ submitAt }) {
     const tags = { tags: { phase: 'exam' } };
-    const detail = http.get(`${base}/q/${code}`, tags);
+    const detail = http.get(`${base}/q/${code}`, { ...tags, headers: { 'Sec-Fetch-Site': 'none' } });
     if (!check(detail, { 'short link returns 200': (response) => response.status === 200 })) fail('missing exam');
     const csrf = detail.cookies['XSRF-TOKEN']?.[0]?.value;
-    if (!csrf) fail('missing CSRF cookie');
     const headers = {
         Accept: 'application/json',
         'Content-Type': 'application/json',
         Origin: base,
         'Sec-Fetch-Site': 'same-origin',
-        'X-XSRF-TOKEN': decodeURIComponent(csrf),
+        ...(csrf ? { 'X-XSRF-TOKEN': decodeURIComponent(csrf) } : {}),
     };
     const request = { ...tags, headers };
     const nonce = Array.from(new Uint8Array(crypto.randomBytes(32)), (byte) => byte.toString(16).padStart(2, '0')).join(

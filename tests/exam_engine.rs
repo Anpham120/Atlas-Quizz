@@ -8,7 +8,14 @@ use laravel::testing::prelude::*;
 #[laravel::test]
 async fn feedback_and_score_follow_revision_confirmation_and_session(app: Application) -> laravel::Result<()> {
     let code = publish("instant", 0).await?;
-    let page = app.get(format!("/q/{code}")).await;
+    let details = format!("/q/{code}");
+    app.get(&details)
+        .header("Sec-Fetch-Site", "none")
+        .await
+        .assert_ok()
+        .assert_cookie_missing("atlas_quizz_session")
+        .assert_cookie_missing("XSRF-TOKEN");
+    let page = app.get(details).header("Sec-Fetch-Site", "").await;
     page.assert_ok().assert_cookie_present("atlas_quizz_session");
     let csrf = page.cookie("XSRF-TOKEN").expect("Guest CSRF token");
     let join = app

@@ -11,7 +11,22 @@ use laravel::{
 pub use handle_inertia_requests::HandleInertiaRequests;
 
 #[derive(Clone)]
-struct SameOriginParticipant;
+struct ParticipantWithoutWebSession;
+
+#[middleware]
+pub async fn participant_entry_session(mut request: Request, next: Next) -> laravel::Result<Response> {
+    if request.is_secure()
+        && matches!(*request.method(), Method::GET | Method::HEAD)
+        && matches!(
+            request.header("Sec-Fetch-Site"),
+            Some("none" | "same-origin" | "same-site" | "cross-site")
+        )
+    {
+        request.extensions_mut().insert(ParticipantWithoutWebSession);
+        return Ok(next.run(request).await);
+    }
+    StartSession.handle(request, next).await
+}
 
 #[middleware]
 pub async fn participant_session(mut request: Request, next: Next) -> laravel::Result<Response> {
@@ -21,7 +36,7 @@ pub async fn participant_session(mut request: Request, next: Next) -> laravel::R
         if origin.is_some_and(|origin| origin != request.origin()) {
             request.headers_mut().remove("Sec-Fetch-Site");
         } else if origin.is_some() || matches!(*request.method(), Method::GET | Method::HEAD) {
-            request.extensions_mut().insert(SameOriginParticipant);
+            request.extensions_mut().insert(ParticipantWithoutWebSession);
             return Ok(next.run(request).await);
         }
     }
@@ -30,7 +45,7 @@ pub async fn participant_session(mut request: Request, next: Next) -> laravel::R
 
 #[middleware]
 pub async fn participant_csrf(request: Request, next: Next) -> laravel::Result<Response> {
-    if request.extension::<SameOriginParticipant>().is_some() {
+    if request.extension::<ParticipantWithoutWebSession>().is_some() {
         return Ok(next.run(request).await);
     }
     PreventRequestForgery::new().handle(request, next).await

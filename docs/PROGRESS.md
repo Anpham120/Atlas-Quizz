@@ -157,6 +157,16 @@ Mỗi lần chạy đạt 3.500 kiểm tra và có 0 lỗi trên 2.400 request. 
 - Timer `atlas-quizz-certbot.timer` gia hạn cả chứng chỉ tên miền và chứng chỉ IP. Kiểm tra mô phỏng gia hạn chứng chỉ tên miền bằng `certbot renew --dry-run` đã qua.
 - Nginx phục vụ các asset Vite có tên chứa mã băm trong `/build/assets/` với cache trình duyệt dài hạn. Kiểm tra qua HTTPS xác nhận trang chủ, asset và `/readyz` trả 200. Smoke k6 một người trên đề mẫu đạt 34/34 kiểm tra và 0 lỗi trên 24 request. PostgreSQL ghi nhận một lượt chốt, một receipt, sáu đáp án xác nhận và điểm 6/10.
 
+### Quản trị giáo viên qua HTTPS
+
+- Release `b61602f` mở trang đăng nhập quản trị trên tên miền staging. Nginx tiếp tục chặn `/mcp` và `/metrics`. Kiểm tra ngay trên HTTPS xác nhận khách được chuyển đến trang đăng nhập (`302`), API quản trị từ chối khách (`401`) và POST đăng nhập từ website khác bị từ chối (`419`). `/readyz` trả `200`.
+- Lệnh `atlas:teacher-password` dùng role PostgreSQL vận hành để cập nhật mật khẩu Argon2id của tài khoản hiện có và thu hồi phiên cũ. Test xác nhận mật khẩu cũ bị từ chối, phiên cũ mất quyền truy cập cả web lẫn API và mật khẩu mới đăng nhập được. Mật khẩu staging được giữ nguyên khi triển khai. Người vận hành đặt lại qua terminal theo [README](../README.md#tài-khoản-giáo-viên-trên-staging).
+- `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` (20 test), `cargo build --locked --release`, `npm run types:check`, `npm run check` và `npm run build` đều qua. Chromium trên PostgreSQL fixture chạy từ nhập TXT đến công bố, đồng bộ ngoại tuyến và chấm điểm. Chromium trên tên miền staging kiểm tra nút **Quản trị**, đăng nhập, cookie an toàn, nhập đề, hàng chờ duyệt, kết quả, API và đăng xuất. MCP Python SDK chạy lại thành công trên loopback.
+
+### Kiểm tra tải sau khi mở quản trị
+
+- Bài tải chuẩn 100 người từ `eastus2` trên release `b61602f` đạt 3.400/3.400 kiểm tra và 0 lỗi trên 2.400 request. PostgreSQL đối chiếu 100 lượt duy nhất, 100 receipt, 600 đáp án đã xác nhận và 100 kết quả đúng. P50, p95, p99 đầu cuối lần lượt là 241,44 ms, 342,77 ms và 375,95 ms. P95 Nginx upstream là 104 ms tổng, 220 ms ở trang đề, 114 ms với join và replay, 20 ms với nộp bài. Kết quả vượt ngưỡng p95 300 ms. [Lần chạy chuẩn](https://github.com/Anpham120/Atlas-Quizz/actions/runs/48188829567/attempts/3)
+
 ### Sao lưu tự động và diễn tập phục hồi
 
 - Cài script `infrastructure/postgres/backup.sh` và timer `atlas-quizz-staging-backup.timer` trên VPS. Lịch hằng ngày trong khoảng 20:00–20:15 UTC. Snapshot xuất hiện sau khi `pg_dump`, kiểm TOC và ghi checksum hoàn tất. Kiểm thử bằng tên database không tồn tại trả lỗi và thư mục đích không có snapshot. [Tài liệu pg_dump](https://www.postgresql.org/docs/17/app-pgdump.html)
