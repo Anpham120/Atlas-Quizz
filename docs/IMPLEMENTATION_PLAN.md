@@ -58,7 +58,7 @@ Phase 2–7 theo thứ tự trong Master Prompt. Test tải, staging và backup/
 - [x] Đo nhập tám lô 25 câu khi chạy riêng và khi 100 lượt thi đang hoạt động. Đối chiếu bản nháp, receipt và kết quả trong PostgreSQL.
 - [x] Xác minh deploy và rollback binary trên staging bằng `/readyz` qua HTTPS.
 - [x] Bật sao lưu staging hằng ngày, kiểm checksum và đối chiếu nội dung khi phục hồi vào PostgreSQL cô lập.
-- [ ] Xác minh quy trình giữ bản sao lưu ngoài VPS trên môi trường đích.
+- [x] Đóng gói dump và khóa ứng dụng staging, lưu bản sao mã hóa trên GitHub và kiểm chứng phục hồi ngoài VPS.
 
 ## Phase 7 — Atlas Connect
 

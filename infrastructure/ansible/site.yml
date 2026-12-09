@@ -42,6 +42,9 @@
     atlas_registry_repo: "{{ atlas_image_repository | default('ghcr.io/anpham120/atlas-quizz') }}"
     atlas_ghcr_user: "{{ lookup('ansible.builtin.env', 'ATLAS_GHCR_USER') | default('Anpham120', true) }}"
     atlas_ghcr_token: "{{ lookup('ansible.builtin.env', 'ATLAS_GHCR_TOKEN') }}"
+    atlas_oauth_issuer: "{{ atlas_target_oauth_issuer | default('') }}"
+    atlas_oauth_introspection: "{{ atlas_target_oauth_introspection | default('') }}"
+    atlas_oauth_secret: "{{ lookup('ansible.builtin.env', 'ATLAS_MCP_INTROSPECTION_SECRET') if atlas_oauth_issuer else '' }}"
     atlas_registry_auth: "{{ atlas_registry_repo.startswith('ghcr.io/') and (atlas_ghcr_token | length > 0) }}"
     atlas_registry_cli: "{{ ['docker', '--config', atlas_workspace.path ~ '/registry'] if atlas_registry_auth else ['docker'] }}"
   tasks:

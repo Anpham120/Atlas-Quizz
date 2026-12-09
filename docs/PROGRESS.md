@@ -184,7 +184,7 @@ Các tình huống riêng trên cùng release `6148e12` đều đạt ngưỡng 
 
 - Cài script `infrastructure/postgres/backup.sh` và timer `atlas-quizz-staging-backup.timer` trên VPS. Lịch hằng ngày trong khoảng 20:00–20:15 UTC. Snapshot xuất hiện sau khi `pg_dump`, kiểm TOC và ghi checksum hoàn tất. Kiểm thử bằng tên database không tồn tại trả lỗi và thư mục đích không có snapshot. [Tài liệu pg_dump](https://www.postgresql.org/docs/17/app-pgdump.html)
 - Lần chạy systemd đầu tiên tạo dump 724.514 byte với quyền `0600`. `sha256sum --check` thành công. Dùng một container PostgreSQL 17.12 cô lập mạng để khôi phục trong database mới. Nội dung của các bảng đề, phiên bản, câu hỏi, lựa chọn, lượt thi, đáp án, receipt và view điểm có cùng SHA-256 với nguồn. Giữ đủ 630 câu hỏi, 2.432 lượt thi, 14.555 đáp án và 2.426 kết quả. Thời gian khởi động container và khôi phục là 6,8 giây. [Tài liệu pg_restore](https://www.postgresql.org/docs/17/app-pgrestore.html)
-- Timer đang bật. Kho sao lưu hiện ở `/var/backups/atlas-quizz-staging` trên VPS. Mốc phục hồi từ bản sao ngoài VPS vẫn mở.
+- Timer đang bật và ghi vào `/var/backups/atlas-quizz-staging` trên VPS. Bản dump staging mới được đóng gói cùng khóa ứng dụng, kiểm checksum, mã hóa bằng age và đẩy lên nhánh `backups/staging`. Runner GitHub tải bản sao mã hóa, xác minh checksum trong và ngoài, rồi phục hồi thành công trên PostgreSQL 17.12 cô lập mạng. [Bản sao trên GitHub](https://github.com/Anpham120/Atlas-Quizz/tree/backups/staging) · [Lần phục hồi ngoài VPS](https://github.com/Anpham120/Atlas-Quizz/actions/runs/48298307594)
 
 ### Quy trình triển khai theo đợt trên một VPS
 

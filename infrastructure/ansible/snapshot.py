@@ -6,6 +6,7 @@ import base64
 import hashlib
 import os
 import re
+import shutil
 import stat
 import subprocess
 import tarfile
@@ -92,21 +93,54 @@ def create_snapshot(state, project, backups, pg_backup_script, image):
         )
         snapshot = next(temporary.glob("*/database.dump")).parent
         (snapshot / "app-key").write_bytes((state / "app-key").read_bytes())
-        names = SNAPSHOT_DATA
-        if image is not None:
-            if not re.fullmatch(r"[a-z0-9][a-z0-9.:-]*(/[a-z0-9._-]+)+@sha256:[0-9a-f]{64}", image):
-                raise ValueError("Digest image trong bản sao lưu không hợp lệ.")
-            (snapshot / IMAGE_REF).write_text(image + "\n", encoding="ascii")
-            names += (IMAGE_REF,)
-        (snapshot / "SHA256SUMS").write_text(checksums(snapshot), encoding="ascii")
-        pending = temporary / "archive.tar.gz"
-        with tarfile.open(pending, "w:gz") as archive:
-            for name in names + ("SHA256SUMS",):
-                archive.add(snapshot / name, arcname=name)
-        timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        output = backups / f"{project}-{timestamp}-{temporary.name.removeprefix('.snapshot-')}.tar.gz"
-        publish_snapshot(pending, output)
-        print(output)
+        archive_snapshot(snapshot, temporary, backups, project, image)
+
+
+def archive_snapshot(snapshot, temporary, backups, prefix, image=None):
+    names = SNAPSHOT_DATA
+    if image is not None:
+        if not re.fullmatch(r"[a-z0-9][a-z0-9.:-]*(/[a-z0-9._-]+)+@sha256:[0-9a-f]{64}", image):
+            raise ValueError("Digest image trong bản sao lưu không hợp lệ.")
+        (snapshot / IMAGE_REF).write_text(image + "\n", encoding="ascii")
+        names += (IMAGE_REF,)
+    (snapshot / "SHA256SUMS").write_text(checksums(snapshot), encoding="ascii")
+    pending = temporary / "archive.tar.gz"
+    with tarfile.open(pending, "w:gz") as archive:
+        for name in names + ("SHA256SUMS",):
+            archive.add(snapshot / name, arcname=name)
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    output = backups / f"{prefix}-{timestamp}-{temporary.name.removeprefix('.snapshot-')}.tar.gz"
+    publish_snapshot(pending, output)
+    print(output)
+
+
+def export_staging(backups, service_env, destination):
+    ensure_private_directory(destination)
+    completed = sorted(path for path in backups.iterdir()
+                       if re.fullmatch(r"[0-9]{8}T[0-9]{6}Z\.[A-Za-z0-9]+", path.name)
+                       and path.is_dir() and not path.is_symlink())
+    if not completed:
+        raise ValueError("Chưa có bản sao PostgreSQL staging đã hoàn tất.")
+    latest = completed[-1]
+    keys = [line.split("=", 1)[1].strip() for line in service_env.read_text().splitlines()
+            if line.startswith("APP_KEY=")]
+    if len(keys) != 1:
+        raise ValueError("Tệp cấu hình staging phải chứa một APP_KEY.")
+
+    with tempfile.TemporaryDirectory(prefix=".snapshot-", dir=destination) as workspace:
+        temporary = Path(workspace)
+        snapshot = temporary / "snapshot"
+        snapshot.mkdir(mode=0o700)
+        key = snapshot / "app-key"
+        key.write_text(keys[0] + "\n", encoding="ascii")
+        validate_app_key(key)
+        dump = snapshot / "database.dump"
+        shutil.copyfile(latest / "database.dump", dump)
+        with dump.open("rb") as stream:
+            expected = f"{hashlib.file_digest(stream, 'sha256').hexdigest()} *database.dump\n"
+        if (latest / "database.dump.sha256").read_text(encoding="ascii") != expected:
+            raise ValueError("Checksum của dump staging không hợp lệ.")
+        archive_snapshot(snapshot, temporary, destination, "atlas-quizz-staging")
 
 
 def extract_snapshot(snapshot, destination):
@@ -184,6 +218,10 @@ def main():
     create.add_argument("backups", type=Path)
     create.add_argument("--pg-backup-script", type=Path, default=POSTGRES_DIR / "backup.sh")
     create.add_argument("--image")
+    export = commands.add_parser("export-staging")
+    export.add_argument("source", type=Path)
+    export.add_argument("service_env", type=Path)
+    export.add_argument("destination", type=Path)
     prepare = commands.add_parser("prepare-backups")
     prepare.add_argument("destination", type=Path)
     publish = commands.add_parser("publish")
@@ -208,6 +246,8 @@ def main():
     match arguments.action:
         case "create":
             create_snapshot(arguments.state, arguments.project, arguments.backups, arguments.pg_backup_script, arguments.image)
+        case "export-staging":
+            export_staging(arguments.source, arguments.service_env, arguments.destination)
         case "prepare-backups":
             ensure_private_directory(arguments.destination)
         case "publish":

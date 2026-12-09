@@ -173,7 +173,29 @@ sudo journalctl -u atlas-quizz-staging-backup.service -n 10 --no-pager
 
 Để diễn tập phục hồi, chọn thư mục snapshot đã tạo và tạo một database trống trên một instance PostgreSQL riêng. Kiểm checksum bằng `sha256sum --check database.dump.sha256` trong thư mục snapshot, sau đó phục hồi bằng `pg_restore --single-transaction --no-owner --no-privileges --dbname=atlas_quizz_drill database.dump`. Đối chiếu đề, lượt thi, đáp án và view điểm trước khi sử dụng bản phục hồi. Giữ APP_KEY và cấu hình cấp quyền của môi trường trong kho bí mật riêng để phục hồi ứng dụng. [Tài liệu pg_dump](https://www.postgresql.org/docs/17/app-pgdump.html) · [Tài liệu pg_restore](https://www.postgresql.org/docs/17/app-pgrestore.html)
 
-Snapshot hiện nằm trên VPS. Mốc lưu bản sao ngoài VPS cần một đích lưu trữ riêng và quy tắc giữ bản sao.
+### Bản sao mã hóa trong GitHub
+
+Bản sao mới nhất nằm ở nhánh `backups/staging` tại `latest.tar.gz.age`. Lịch sử nhánh giữ các bản trước. Tệp chứa dump, APP_KEY và checksum bên trong lớp mã hóa age. GitHub Actions dùng khóa riêng từ secret `ATLAS_STAGING_BACKUP_AGE_IDENTITY` để thử phục hồi trên runner tạm. Giữ một bản khóa riêng ngoài VPS để có thể tự phục hồi. [Nhánh sao lưu](https://github.com/Anpham120/Atlas-Quizz/tree/backups/staging)
+
+Từ máy cá nhân, chạy playbook để nhận bản dump mới nhất đã hoàn tất về `backups/`. Cần inventory trỏ tới VPS staging và quyền `sudo` trên VPS. Chạy lệnh thứ hai với đúng tên tệp trả về và tệp recipient công khai để cập nhật nhánh sao lưu.
+
+```bash
+ansible-playbook -i infrastructure/ansible/inventory.local.yml infrastructure/ansible/staging-backup.yml
+bash infrastructure/postgres/publish-backup.sh backups/ten-ban-sao.tar.gz ~/.config/atlas-quizz/staging-backup.recipient
+```
+
+Để lấy bản GitHub về và giải mã trên một máy mới, dùng khóa age đã lưu riêng. Tệp `.tar.gz` đầu ra dùng được với lệnh `restore` ở phần Ansible.
+
+```bash
+umask 077
+mkdir -m 700 -p backups
+git fetch origin backups/staging
+git show FETCH_HEAD:latest.tar.gz.age > backups/latest.tar.gz.age
+git show FETCH_HEAD:latest.tar.gz.age.sha256 > backups/latest.tar.gz.age.sha256
+(cd backups && sha256sum --check latest.tar.gz.age.sha256)
+age --decrypt --identity ~/.config/atlas-quizz/staging-backup.agekey \
+    --output backups/staging-restored.tar.gz backups/latest.tar.gz.age
+```
 
 ## Kiểm thử tải trên staging
 
@@ -197,8 +219,17 @@ Mặc định script mở 100 lượt. Dùng `ATLAS_WORKLOAD` để chọn tình
 
 Dùng ID lần chạy để đối chiếu lượt thi trong PostgreSQL. Ghi cấu hình VPS, vùng máy tải, fixture, số lượt chốt, tỷ lệ lỗi và p50/p95/p99, gồm độ trễ riêng cho vào đề, tải câu, lưu, xác nhận và nộp bài. Kết quả trên VPS nằm trong [báo cáo tiến độ](docs/PROGRESS.md).
 
-## Atlas Connect cục bộ
+## Atlas Connect
 
-Chạy ứng dụng trên loopback với `APP_ENV=local` và `ATLAS_LOCAL_MCP=true`. Đăng nhập Giáo viên, vào **Atlas Connect**, chọn quyền đọc, ghi hoặc gửi duyệt khi cấp credential. Sao chép token lúc tạo và truyền header `Authorization: Bearer <token>` đến endpoint Streamable HTTP `http://127.0.0.1:8000/mcp`. Thu hồi credential trong cùng trang quản trị. Bản chạy production vô hiệu hóa endpoint này. Remote Atlas Connect cần issuer OAuth và kiểm thử client qua HTTPS staging.
+Chạy ứng dụng trên loopback với `APP_ENV=local` và `ATLAS_LOCAL_MCP=true` nếu cần smoke test bằng credential cục bộ. Trong **Atlas Connect**, chọn quyền và sao chép token sau khi tạo. Client truyền token Bearer tới `http://127.0.0.1:8000/mcp`. Smoke test dùng `mcp==1.26.0` và `python tests/mcp_smoke.py` với `ATLAS_MCP_TEST_URL`, `ATLAS_MCP_TEST_USER` và `ATLAS_MCP_TEST_PASSWORD` từ database fixture.
 
-Smoke test dùng Python SDK chính thức `mcp==1.26.0` trên database fixture riêng. Cấp `ATLAS_MCP_TEST_URL`, `ATLAS_MCP_TEST_USER` và `ATLAS_MCP_TEST_PASSWORD` qua môi trường, rồi chạy `python tests/mcp_smoke.py`.
+### Kết nối OAuth qua HTTPS
+
+Keycloak 26.8.0 cấp token Authorization Code + PKCE S256 cho client đã đăng ký. Dùng tính năng Resource Indicators thử nghiệm của Keycloak để ràng buộc token với URL HTTPS `/mcp`. Atlas kiểm tra issuer, audience, hạn dùng và trạng thái token qua introspection RFC 7662, rồi áp dụng quyền theo kết nối đã được giáo viên cấp. [Hướng dẫn tích hợp MCP của Keycloak](https://github.com/keycloak/keycloak/blob/26.8.0/docs/guides/securing-apps/mcp-authz-server.adoc) · [Đặc tả MCP Authorization](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization)
+
+1. Tạo một secret mạnh cho `ATLAS_MCP_INTROSPECTION_SECRET` và đăng ký chính xác redirect URI của client. Chạy `python3 infrastructure/oauth/realm.py --resource https://quizz.example.com/mcp --client-id atlas-client --redirect-uri http://127.0.0.1:18184/callback --output /duong-dan-rieng/realm.json`. Cấp quyền đọc tệp cho container Keycloak bên trong thư mục riêng lẻ có quyền `0700`.
+2. Đặt `ATLAS_OAUTH_HOSTNAME=https://quizz.example.com/atlas-oauth`, `ATLAS_OAUTH_IMPORT_FILE` là đường dẫn tuyệt đối tới `realm.json` và `ATLAS_OAUTH_DB_PASSWORD` là mật khẩu riêng. Chạy `docker compose --env-file /duong-dan-rieng/issuer.env -f infrastructure/oauth/compose.yml up -d`. Dùng `kcadm.sh` trong container để quản trị người dùng, tránh công khai giao diện quản trị Keycloak.
+3. Cấu hình hai template Nginx trong `infrastructure/nginx/atlas-connect*.conf`. Dùng hostname HTTPS làm `APP_URL`. Đặt `ATLAS_MCP_OAUTH_ISSUER` thành `https://quizz.example.com/atlas-oauth/realms/atlas-connect`, URL introspection thành issuer cộng `/protocol/openid-connect/token/introspect` và cấp secret đã tạo. Với Ansible, đặt hai URL trong inventory và secret trong môi trường máy điều khiển.
+4. Trong **Atlas Connect**, cấp quyền cho đúng cặp `sub` và `client_id` của tài khoản đã đăng ký. Client dùng endpoint `https://quizz.example.com/mcp`. Giáo viên thu hồi từng kết nối trong cùng trang. Các scope hỗ trợ là `drafts:read`, `drafts:write` và `drafts:submit`.
+
+Chạy `tests/mcp_oauth_smoke.py` với Python MCP SDK 1.26.0 và Playwright 1.49.1 trên fixture riêng. Cần `ATLAS_MCP_OAUTH_RESOURCE`, `ATLAS_MCP_OAUTH_CLIENT_ID`, `ATLAS_MCP_OAUTH_REDIRECT`, một cặp danh tính thử `ATLAS_MCP_OAUTH_USER` và `ATLAS_MCP_OAUTH_OTHER` kèm subject và mật khẩu, cùng tài khoản giáo viên thử. Script dùng redirect IPv4 loopback cho callback OAuth.

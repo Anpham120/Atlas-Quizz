@@ -44,7 +44,9 @@ Trong lần lưu mới, PostgreSQL kiểm tra lựa chọn thuộc phiên bản 
 
 ## Atlas Connect
 
-`POST /mcp` dùng rmcp Streamable HTTP với credential cục bộ. Route chỉ bật khi `APP_ENV=local`, `ATLAS_LOCAL_MCP=true` và client qua loopback. Credential ngẫu nhiên được lưu dưới dạng SHA-256 và hết hạn sau bảy ngày. Mỗi request kiểm tra connection, thu hồi, phạm vi và quota. Dịch vụ khóa connection đang hoạt động trong giao dịch sửa draft. Teacher chuyển draft chờ duyệt qua luồng review thông thường. Production cần issuer OAuth 2.1 + PKCE có audience/resource, expiry và revocation đã kiểm chứng.
+`/mcp` dùng rmcp Streamable HTTP. Chế độ thử trên loopback dùng credential ngẫu nhiên lưu dưới dạng SHA-256 và hết hạn sau bảy ngày. Khi cấu hình OAuth qua HTTPS, Atlas quảng bá metadata RFC 9728 và dùng introspection RFC 7662 tới issuer đã cấu hình. Token cần còn hiệu lực, đúng issuer, đúng audience HTTPS `/mcp` và là access token. Giáo viên cấp quyền theo cặp `sub` và `client_id`. Quyền ghi và gửi duyệt cần có trong cả grant và scope của token. Keycloak xử lý đăng nhập Authorization Code, PKCE S256 và Resource Indicators.
+
+Mỗi request kiểm tra connection và quota. Số request introspection đồng thời và số giao dịch ghi MCP có giới hạn riêng. Dịch vụ khóa connection đang hoạt động trong giao dịch sửa draft, đồng bộ với thu hồi. Teacher chuyển draft chờ duyệt qua luồng review thông thường.
 
 ## Database và vận hành
 

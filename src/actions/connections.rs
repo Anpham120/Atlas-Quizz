@@ -16,6 +16,7 @@ pub struct Connection {
     pub active: bool,
     pub allow_write: bool,
     pub allow_submit: bool,
+    pub oauth: bool,
 }
 
 pub fn local_enabled() -> bool {
@@ -27,9 +28,7 @@ pub async fn issue(teacher: i16, label: &str, write: bool, submit: bool) -> lara
     if !local_enabled() {
         return Err(abort(404));
     }
-    if label.trim().is_empty() || label.chars().count() > 120 || label.contains('\0') {
-        return Err(abort_with(422, "Tên kết nối phải có từ 1 đến 120 ký tự hợp lệ."));
-    }
+    validate_label(label)?;
     let mut bytes = [0_u8; 32];
     getrandom::fill(&mut bytes).map_err(|_| abort(500))?;
     let token = format!("aqm_{}", hex::encode(bytes));
@@ -51,11 +50,40 @@ pub async fn issue(teacher: i16, label: &str, write: bool, submit: bool) -> lara
     Ok((id, token))
 }
 
+pub async fn grant_oauth(
+    teacher: i16,
+    label: &str,
+    subject: &str,
+    client_id: &str,
+    write: bool,
+    submit: bool,
+) -> laravel::Result<i64> {
+    validate_label(label)?;
+    if [subject, client_id].iter().any(|value| {
+        value.is_empty() || value.chars().count() > 255 || value.chars().any(|ch| ch.is_control() || ch.is_whitespace())
+    }) {
+        return Err(abort_with(422, "Nhập định danh người dùng và OAuth client hợp lệ."));
+    }
+    db::query!(
+        "INSERT INTO mcp_connections (admin_id, label, oauth_subject, oauth_client_id, oauth_allow_write, oauth_allow_submit)
+         VALUES ({teacher}, {label}, {subject}, {client_id}, {write}, {submit})
+         ON CONFLICT (oauth_subject, oauth_client_id) WHERE revoked_at IS NULL AND oauth_subject IS NOT NULL
+         DO NOTHING RETURNING id"
+    )
+    .scalar::<i64>()
+    .await?
+    .ok_or_else(|| abort_with(409, "Kết nối OAuth này đang có hiệu lực."))
+}
+
 pub async fn list() -> laravel::Result<Vec<Connection>> {
     db::query!(
-        "SELECT c.id, c.label, c.revoked_at IS NULL AND k.expires_at > statement_timestamp() AS active,
-                k.allow_write, k.allow_submit
-         FROM mcp_connections c JOIN mcp_credentials k ON k.connection_id = c.id ORDER BY c.id DESC LIMIT 100"
+        "SELECT c.id, c.label,
+                c.revoked_at IS NULL AND (c.oauth_subject IS NOT NULL OR COALESCE(k.expires_at > statement_timestamp(), false)) AS active,
+                COALESCE(k.allow_write, c.oauth_allow_write) AS allow_write,
+                COALESCE(k.allow_submit, c.oauth_allow_submit) AS allow_submit,
+                c.oauth_subject IS NOT NULL AS oauth
+         FROM mcp_connections c LEFT JOIN mcp_credentials k ON k.connection_id = c.id
+         WHERE k.connection_id IS NOT NULL OR c.oauth_subject IS NOT NULL ORDER BY c.id DESC LIMIT 100"
     )
     .select_as()
     .await
@@ -82,14 +110,32 @@ pub async fn authenticate(token: &str) -> laravel::Result<Access> {
     ).select_one_as().await?.ok_or_else(|| abort(401))
 }
 
+pub async fn authenticate_oauth(subject: &str, client_id: &str) -> laravel::Result<Access> {
+    db::query!(
+        "SELECT id, oauth_allow_write AS allow_write, oauth_allow_submit AS allow_submit
+         FROM mcp_connections WHERE oauth_subject = {subject} AND oauth_client_id = {client_id} AND revoked_at IS NULL"
+    )
+    .select_one_as()
+    .await?
+    .ok_or_else(|| abort(401))
+}
+
 pub async fn lock_active(id: i64) -> laravel::Result<()> {
     db::query!(
-        "SELECT c.id FROM mcp_credentials k JOIN mcp_connections c ON c.id = k.connection_id
-         WHERE c.id = {id} AND c.revoked_at IS NULL AND k.expires_at > statement_timestamp() FOR SHARE OF c"
+        "SELECT c.id FROM mcp_connections c LEFT JOIN mcp_credentials k ON k.connection_id = c.id
+         WHERE c.id = {id} AND c.revoked_at IS NULL
+           AND (c.oauth_subject IS NOT NULL OR k.expires_at > statement_timestamp()) FOR SHARE OF c"
     )
     .scalar::<i64>()
     .await?
     .ok_or_else(|| abort(401))?;
+    Ok(())
+}
+
+fn validate_label(label: &str) -> laravel::Result<()> {
+    if label.trim().is_empty() || label.chars().count() > 120 || label.contains('\0') {
+        return Err(abort_with(422, "Tên kết nối phải có từ 1 đến 120 ký tự hợp lệ."));
+    }
     Ok(())
 }
 

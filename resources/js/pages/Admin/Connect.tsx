@@ -10,20 +10,25 @@ interface Connection {
     active: boolean;
     allow_write: boolean;
     allow_submit: boolean;
+    oauth: boolean;
 }
 
 export default function Connect({
     entries,
     enabled,
     endpoint,
+    oauth,
 }: {
     entries: Connection[];
     enabled: boolean;
     endpoint: string;
+    oauth: boolean;
 }) {
     const [label, setLabel] = useState('');
     const [write, setWrite] = useState(true);
     const [submit, setSubmit] = useState(true);
+    const [subject, setSubject] = useState('');
+    const [clientId, setClientId] = useState('');
     const [token, setToken] = useState('');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
@@ -41,13 +46,16 @@ export default function Connect({
     }
 
     async function issue() {
-        const result = await teacherApi<{ token: string }>('connections', 'POST', {
+        const result = await teacherApi<{ token?: string }>('connections', 'POST', {
             label,
             allow_write: write,
             allow_submit: submit,
+            ...(oauth ? { oauth_subject: subject, oauth_client_id: clientId } : {}),
         });
-        setToken(result.token);
+        setToken(result.token ?? '');
         setLabel('');
+        setSubject('');
+        setClientId('');
         router.reload();
     }
 
@@ -57,7 +65,11 @@ export default function Connect({
             <h1 className="mb-4 text-3xl font-bold">Atlas Connect</h1>
             {enabled ? (
                 <>
-                    <p className="mb-3">Chế độ thử cục bộ · Streamable HTTP · Token có hiệu lực 7 ngày.</p>
+                    <p className="mb-3">
+                        {oauth
+                            ? 'Streamable HTTP qua OAuth. Cấp quyền cho cặp người dùng và client đã đăng ký ở máy chủ xác thực.'
+                            : 'Chế độ thử cục bộ · Streamable HTTP · Token có hiệu lực 7 ngày.'}
+                    </p>
                     <p className="mb-4 wrap-anywhere">
                         <code>{endpoint}</code>
                     </p>
@@ -82,6 +94,28 @@ export default function Connect({
                             onChange={(event) => setLabel(event.target.value)}
                             className="min-h-11 rounded-lg border-2 px-3"
                         />
+                        {oauth && (
+                            <>
+                                <label htmlFor="connection-subject">Định danh người dùng ở máy chủ OAuth (sub)</label>
+                                <input
+                                    id="connection-subject"
+                                    value={subject}
+                                    maxLength={255}
+                                    required
+                                    onChange={(event) => setSubject(event.target.value)}
+                                    className="min-h-11 rounded-lg border-2 px-3"
+                                />
+                                <label htmlFor="connection-client">Client ID</label>
+                                <input
+                                    id="connection-client"
+                                    value={clientId}
+                                    maxLength={255}
+                                    required
+                                    onChange={(event) => setClientId(event.target.value)}
+                                    className="min-h-11 rounded-lg border-2 px-3"
+                                />
+                            </>
+                        )}
                         <label>
                             <input
                                 type="checkbox"
@@ -99,7 +133,7 @@ export default function Connect({
                             Cho phép gửi duyệt
                         </label>
                         <Button disabled={busy || !label.trim()} type="submit">
-                            Tạo token
+                            {oauth ? 'Cấp quyền kết nối' : 'Tạo token'}
                         </Button>
                     </form>
                     {token && (
@@ -126,7 +160,8 @@ export default function Connect({
                                 >
                                     <div>
                                         <p className="font-semibold">
-                                            {entry.label} · {entry.active ? 'Có hiệu lực' : 'Hết hiệu lực'}
+                                            {entry.label} · {entry.oauth ? 'OAuth' : 'Cục bộ'} ·{' '}
+                                            {entry.active ? 'Có hiệu lực' : 'Hết hiệu lực'}
                                         </p>
                                         <p>
                                             Đọc nháp{entry.allow_write && ' · Ghi nháp'}

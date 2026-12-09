@@ -15,6 +15,8 @@ GRANT SELECT ON admin_accounts, questions, question_versions, question_options,
 GRANT INSERT, UPDATE ON questions, question_versions, exams, exam_versions,
     exam_attempts, attempt_answers TO atlas_runtime;
 GRANT INSERT ON question_options, import_batches, join_receipts TO atlas_runtime;
+GRANT INSERT, UPDATE (revoked_at) ON mcp_connections TO atlas_runtime;
+GRANT INSERT ON mcp_credentials TO atlas_runtime;
 GRANT INSERT, UPDATE, DELETE ON exam_questions, sessions, cache, cache_locks TO atlas_runtime;
 
 COMMIT;

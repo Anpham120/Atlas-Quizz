@@ -18,6 +18,9 @@ COPY src ./src
 RUN cargo build --release --locked --jobs "${BUILD_JOBS}" --target-dir target
 
 FROM ubuntu:24.04
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
 ARG VCS_REF
 ARG ATLAS_SOURCE_ID
 LABEL org.opencontainers.image.source="https://github.com/Anpham120/Atlas-Quizz" \

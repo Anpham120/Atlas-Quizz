@@ -1,4 +1,7 @@
 FROM ubuntu:24.04
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
 ARG VCS_REF
 LABEL org.opencontainers.image.source="https://github.com/Anpham120/Atlas-Quizz" \
       org.opencontainers.image.revision="${VCS_REF}"

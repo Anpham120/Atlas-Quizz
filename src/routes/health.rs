@@ -6,6 +6,14 @@ use serde_json::json;
 pub fn routes(route: &mut Router) {
     route.get("/readyz", readiness);
     route.get("/metrics", crate::telemetry::metrics);
+    route.get(
+        "/.well-known/oauth-protected-resource/mcp",
+        crate::integrations::mcp::metadata,
+    );
+    route.get(
+        "/.well-known/oauth-protected-resource",
+        crate::integrations::mcp::metadata,
+    );
     use laravel::axum::http::Method;
     route.on(
         &[Method::GET, Method::POST, Method::DELETE],
