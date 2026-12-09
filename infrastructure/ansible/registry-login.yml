@@ -9,4 +9,11 @@
   ansible.builtin.command:
     argv: "{{ atlas_registry_cli + ['login', 'ghcr.io', '--username', atlas_ghcr_user, '--password-stdin'] }}"
     stdin: "{{ atlas_ghcr_token }}"
+  register: atlas_registry_login
+  failed_when: atlas_registry_login.rc != 0 and atlas_operation not in ['deploy', 'restore']
   no_log: true
+
+- name: Thông báo tiếp tục khi GHCR từ chối đăng nhập
+  ansible.builtin.debug:
+    msg: Chưa đăng nhập được GHCR. Runbook sẽ thử tải image trước khi dùng bản build dự phòng.
+  when: atlas_registry_login.rc != 0
