@@ -1,5 +1,5 @@
 import { Head, router } from '@inertiajs/react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '../../components/ui/button';
 import { type Chunk, type Summary } from '../../features/exams/attempt-types';
 import { type AttemptStatus } from '../../features/exams/public-types';
@@ -27,7 +27,9 @@ export default function Attempt({ attempt, chunk }: { attempt: AttemptStatus; ch
         attempt.expires_at === null ? null : attempt.expires_at - attempt.server_now,
     );
     const [error, setError] = useState('');
+    const [loadError, setLoadError] = useState('');
     const [busy, setBusy] = useState(false);
+    const [advanceFrom, setAdvanceFrom] = useState<number | null>(null);
     const confirmation = useRef<HTMLDialogElement>(null);
     const questionHeading = useRef<HTMLHeadingElement>(null);
     const previousIndex = useRef(index);
@@ -36,6 +38,8 @@ export default function Attempt({ attempt, chunk }: { attempt: AttemptStatus; ch
     const item = items[index];
     const queued = item ? pending[item.id] : undefined;
     const selected = queued ? queued.selected_option_id : item?.selected_option_id;
+    const instant = attempt.feedback_mode === 'instant';
+    const mayAdvance = !instant || Boolean(item?.confirmed && item.feedback);
     const expired = remaining !== null && remaining <= 0;
     const completed = Math.min(chunk.total, Math.max(0, answered));
     const unanswered = chunk.total - completed;
@@ -103,23 +107,33 @@ export default function Attempt({ attempt, chunk }: { attempt: AttemptStatus; ch
         }
     }
 
-    async function advance() {
+    const advance = useCallback(async () => {
+        setAdvanceFrom(null);
+        setLoadError('');
+        if (busyRef.current || expired) return;
         if (index + 1 < items.length) {
             setIndex(index + 1);
             return;
         }
-        if (busyRef.current) return;
+        if (next === null) return;
         busyRef.current = true;
         setBusy(true);
         try {
             if (await loadMore()) setIndex(index + 1);
         } catch (cause) {
-            setError(cause instanceof Error ? cause.message : 'Chưa tải được câu tiếp theo.');
+            setLoadError(cause instanceof Error ? cause.message : 'Chưa tải được câu tiếp theo.');
         } finally {
             busyRef.current = false;
             setBusy(false);
         }
-    }
+    }, [expired, index, items.length, loadMore, next]);
+
+    const questionId = item?.id;
+    useEffect(() => {
+        if (advanceFrom !== questionId || !mayAdvance || busy || expired || index + 1 >= chunk.total) return;
+        const timer = setTimeout(() => void advance(), instant ? 1200 : 250);
+        return () => clearTimeout(timer);
+    }, [advance, advanceFrom, busy, chunk.total, expired, index, instant, mayAdvance, questionId]);
 
     const seconds = remaining === null ? 0 : Math.ceil(remaining / 1000);
     const timerText =
@@ -128,6 +142,14 @@ export default function Attempt({ attempt, chunk }: { attempt: AttemptStatus; ch
             : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
     const short = item?.options.every(({ content }) => content.length <= 100 && !/[\n`$]/.test(content));
     const disabled = !ready || busy || expired || item?.confirmed || queued?.confirm;
+
+    function choose(optionId: number) {
+        if (!item || disabled) return;
+        if (enqueue(item, optionId, instant)) {
+            setLoadError('');
+            setAdvanceFrom(item.id);
+        }
+    }
 
     return (
         <AtlasLayout>
@@ -163,9 +185,9 @@ export default function Attempt({ attempt, chunk }: { attempt: AttemptStatus; ch
                     aria-label="Tiến độ làm bài"
                 />
             </div>
-            {(error || syncError) && (
+            {(error || syncError || loadError) && (
                 <p role="alert" className="mb-3 text-atlas-error">
-                    {error || syncError}
+                    {error || syncError || loadError}
                 </p>
             )}
             {sync === 'offline' && (
@@ -200,7 +222,10 @@ export default function Attempt({ attempt, chunk }: { attempt: AttemptStatus; ch
                                             name={`answer-${item.id}`}
                                             className="mt-1 size-4 shrink-0 accent-atlas-ink"
                                             checked={selected === option.id}
-                                            onChange={() => enqueue(item, option.id, false)}
+                                            onChange={() => choose(option.id)}
+                                            onClick={() => {
+                                                if (instant && selected === option.id) choose(option.id);
+                                            }}
                                         />
                                         <span className="shrink-0 font-semibold">{keys[option.position - 1]}</span>
                                         <div className="min-w-0">
@@ -212,15 +237,6 @@ export default function Attempt({ attempt, chunk }: { attempt: AttemptStatus; ch
                                 );
                             })}
                         </fieldset>
-                        {attempt.feedback_mode === 'instant' && !item.confirmed && (
-                            <Button
-                                className="w-full sm:w-auto"
-                                disabled={disabled || selected == null}
-                                onClick={() => enqueue(item, selected ?? null, true)}
-                            >
-                                Kiểm tra đáp án
-                            </Button>
-                        )}
                         <p role="status" className="sr-only">
                             {item.feedback && (item.feedback.is_correct ? 'Trả lời đúng' : 'Trả lời sai')}
                         </p>
@@ -229,18 +245,11 @@ export default function Attempt({ attempt, chunk }: { attempt: AttemptStatus; ch
                                 <Content text={item.feedback.explanation} />
                             </div>
                         )}
-                        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
-                            <Button variant="outline" onClick={() => setIndex(index - 1)} disabled={index === 0}>
-                                Câu trước
+                        {loadError && (
+                            <Button variant="outline" disabled={busy || expired} onClick={() => void advance()}>
+                                Thử tải lại
                             </Button>
-                            <Button
-                                variant="outline"
-                                onClick={() => void advance()}
-                                disabled={busy || (index + 1 === items.length && next === null)}
-                            >
-                                Câu sau
-                            </Button>
-                        </div>
+                        )}
                     </section>
                 )}
                 <aside className="min-w-0 space-y-3 lg:sticky lg:top-4">
@@ -257,10 +266,15 @@ export default function Attempt({ attempt, chunk }: { attempt: AttemptStatus; ch
                                         <button
                                             key={current.id}
                                             type="button"
+                                            disabled={busy}
                                             aria-current={active ? 'step' : undefined}
                                             aria-label={`Câu ${currentIndex + 1}${wrong ? ', trả lời sai' : ''}`}
                                             className={`min-h-11 rounded border ${wrong ? 'border-red-700 bg-red-200' : active ? 'bg-atlas-primary' : ''} ${wrong && active ? 'outline-2 outline-offset-2 outline-atlas-ink' : ''}`}
-                                            onClick={() => setIndex(currentIndex)}
+                                            onClick={() => {
+                                                setAdvanceFrom(null);
+                                                setLoadError('');
+                                                setIndex(currentIndex);
+                                            }}
                                         >
                                             {currentIndex + 1}
                                         </button>
@@ -274,6 +288,7 @@ export default function Attempt({ attempt, chunk }: { attempt: AttemptStatus; ch
                             className="mx-auto flex min-h-12 w-full max-w-md lg:max-w-none"
                             disabled={busy || !ready || expired}
                             onClick={() => {
+                                setAdvanceFrom(null);
                                 if (unanswered > 0) confirmation.current?.showModal();
                                 else void finish();
                             }}

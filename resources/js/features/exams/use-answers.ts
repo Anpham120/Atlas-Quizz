@@ -121,7 +121,7 @@ export function useAnswers(attempt: AttemptStatus, initial: Chunk) {
 
     function enqueue(item: ExamItem, selected: number | null, confirm: boolean) {
         const prior = queue.current.get(item.id);
-        if (item.confirmed || prior?.confirm) return;
+        if (item.confirmed || prior?.confirm) return false;
         const entry = {
             attempt: attempt.id,
             question: item.id,
@@ -138,9 +138,10 @@ export function useAnswers(attempt: AttemptStatus, initial: Chunk) {
                 setError('Trình duyệt không lưu được thay đổi để phục hồi ngoại tuyến.');
             });
         if (confirm) void flush();
+        return true;
     }
 
-    async function loadMore() {
+    const loadMore = useCallback(async () => {
         if (next === null) return false;
         const chunk = await atlasApi<Chunk>(`${base}/questions?after=${next}`);
         for (const item of chunk.entries) {
@@ -152,7 +153,7 @@ export function useAnswers(attempt: AttemptStatus, initial: Chunk) {
         ]);
         setNext(chunk.next);
         return chunk.entries.length > 0;
-    }
+    }, [base, next]);
 
     const answered = items.reduce((count, item) => {
         const queued = pending[item.id];
