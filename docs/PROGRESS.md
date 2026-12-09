@@ -169,6 +169,17 @@ Mỗi lần chạy đạt 3.500 kiểm tra và có 0 lỗi trên 2.400 request. 
 - Release `6148e12` bỏ qua ghi phiên PostgreSQL khi mở trang đề qua HTTPS với Fetch Metadata. HTTP và client thiếu header tiếp tục nhận phiên và token CSRF Laravel. Kiểm tra trên staging xác nhận cả hai nhánh, trang đề vẫn trả `private, no-store`. `cargo fmt --check`, `cargo clippy`, 20 test Rust, release build, Chromium trên database fixture và `k6 inspect` đều qua.
 - Bài tải chuẩn sau tối ưu chạy từ `westus` với p50 184,51 ms, p95 244,75 ms, p99 332 ms và 0 lỗi trên 2.400 request. P95 upstream trang đề là 67 ms, p95 upstream tổng là 66 ms. Đạt 3.400/3.400 kiểm tra, đủ 100 lượt, 100 receipt, 600 đáp án đã xác nhận và 100 kết quả đúng. Hai lần chạy dùng vùng máy tải khác nhau. [Kết quả sau tối ưu](https://github.com/Anpham120/Atlas-Quizz/actions/runs/48277190221)
 
+Các tình huống riêng trên cùng release `6148e12` đều đạt ngưỡng p95 300 ms. GitHub-hosted runner phát tải qua HTTPS. [Kết quả các tình huống tải](https://github.com/Anpham120/Atlas-Quizz/actions/runs/48277399758)
+
+| Tình huống | Vùng máy tải | Người thi | P50 | P95 | P99 | Lỗi HTTP |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Đề có mật khẩu | us-west-2 | 2 | 225,99 ms | 239,25 ms | 320,31 ms | 0/48 |
+| Nộp dồn | westus2 | 100 | 178,02 ms | 211,14 ms | 254,50 ms | 0/2.400 |
+| Hết giờ | westcentralus | 10 | 201 ms | 210,99 ms | 220 ms | 0/260 |
+| Kết nối lại | us-west-2 | 100 | 224,94 ms | 238,96 ms | 251,74 ms | 0/2.600 |
+
+- PostgreSQL xác nhận đủ 212 lượt duy nhất, 212 receipt, 1.272 đáp án xác nhận và 212 kết quả đúng. Kịch bản nộp dồn có p95 lần nộp đầu 257,85 ms. Kịch bản kết nối lại khôi phục đủ 100 lựa chọn đã lưu, có p95 gửi lại đáp án 229,76 ms. Mười lượt có hạn được chốt ở trạng thái `expired`. Mốc tải đạt trên release này và vùng máy tải trong bảng.
+
 ### Sao lưu tự động và diễn tập phục hồi
 
 - Cài script `infrastructure/postgres/backup.sh` và timer `atlas-quizz-staging-backup.timer` trên VPS. Lịch hằng ngày trong khoảng 20:00–20:15 UTC. Snapshot xuất hiện sau khi `pg_dump`, kiểm TOC và ghi checksum hoàn tất. Kiểm thử bằng tên database không tồn tại trả lỗi và thư mục đích không có snapshot. [Tài liệu pg_dump](https://www.postgresql.org/docs/17/app-pgdump.html)
