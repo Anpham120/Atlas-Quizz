@@ -158,51 +158,6 @@ sudo bash -c '
 '
 ```
 
-## Sao lưu PostgreSQL trên staging
-
-Timer systemd chạy hằng ngày từ 20:00 đến 20:15 UTC. Mỗi lần chạy lưu một thư mục mới trong `/var/backups/atlas-quizz-staging`, gồm dump định dạng custom và checksum SHA-256. Thư mục có quyền `0700` và các file có quyền `0600`. [Script sao lưu](infrastructure/postgres/backup.sh)
-
-```bash
-sudo install -D -m 0700 infrastructure/postgres/backup.sh /usr/local/libexec/atlas-quizz-postgres-backup
-sudo install -m 0644 infrastructure/systemd/atlas-quizz-staging-backup.{service,timer} /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now atlas-quizz-staging-backup.timer
-sudo systemctl start atlas-quizz-staging-backup.service
-sudo journalctl -u atlas-quizz-staging-backup.service -n 10 --no-pager
-```
-
-Để diễn tập phục hồi, chọn thư mục snapshot đã tạo và tạo một database trống trên một instance PostgreSQL riêng. Kiểm checksum bằng `sha256sum --check database.dump.sha256` trong thư mục snapshot, sau đó phục hồi bằng `pg_restore --single-transaction --no-owner --no-privileges --dbname=atlas_quizz_drill database.dump`. Đối chiếu đề, lượt thi, đáp án và view điểm trước khi sử dụng bản phục hồi. Giữ APP_KEY và cấu hình cấp quyền của môi trường trong kho bí mật riêng để phục hồi ứng dụng. [Tài liệu pg_dump](https://www.postgresql.org/docs/17/app-pgdump.html) · [Tài liệu pg_restore](https://www.postgresql.org/docs/17/app-pgrestore.html)
-
-### Bản sao mã hóa trong GitHub
-
-Bản sao mới nhất nằm ở nhánh `backups/staging` tại `latest.tar.gz.age`. Lịch sử nhánh giữ các bản trước. Tệp chứa dump, APP_KEY và checksum bên trong lớp mã hóa age. GitHub Actions dùng khóa riêng từ secret `ATLAS_STAGING_BACKUP_AGE_IDENTITY` để thử phục hồi trên runner tạm. Giữ một bản khóa riêng ngoài VPS để có thể tự phục hồi. [Nhánh sao lưu](https://github.com/Anpham120/Atlas-Quizz/tree/backups/staging)
-
-Từ máy cá nhân, chạy playbook để nhận bản dump mới nhất đã hoàn tất về `backups/`. Cần inventory trỏ tới VPS staging và quyền `sudo` trên VPS. Chạy lệnh thứ hai với đúng tên tệp trả về và tệp recipient công khai để cập nhật nhánh sao lưu.
-
-```bash
-ansible-playbook -i infrastructure/ansible/inventory.local.yml infrastructure/ansible/staging-backup.yml
-bash infrastructure/postgres/publish-backup.sh backups/ten-ban-sao.tar.gz ~/.config/atlas-quizz/staging-backup.recipient
-```
-
-Trên VPS staging hiện tại, lệnh sau tạo dump mới, mã hóa và cập nhật nhánh GitHub trong một lần chạy. Tài khoản chạy lệnh cần quyền `sudo` và quyền push repo.
-
-```bash
-bash infrastructure/postgres/publish-backup.sh --staging ~/.config/atlas-quizz/staging-backup.recipient
-```
-
-Để lấy bản GitHub về và giải mã trên một máy mới, dùng khóa age đã lưu riêng. Tệp `.tar.gz` đầu ra dùng được với lệnh `restore` ở phần Ansible.
-
-```bash
-umask 077
-mkdir -m 700 -p backups
-git fetch origin backups/staging
-git show FETCH_HEAD:latest.tar.gz.age > backups/latest.tar.gz.age
-git show FETCH_HEAD:latest.tar.gz.age.sha256 > backups/latest.tar.gz.age.sha256
-(cd backups && sha256sum --check latest.tar.gz.age.sha256)
-age --decrypt --identity ~/.config/atlas-quizz/staging-backup.agekey \
-    --output backups/staging-restored.tar.gz backups/latest.tar.gz.age
-```
-
 ## Kiểm thử tải trên staging
 
 Xuất bản một đề fixture có ít nhất sáu câu, đặt đáp án đúng ở B trong các câu đầu dùng cho fixture và dùng chế độ phản hồi tức thì cho lượt kiểm tra xác nhận. Chạy từ máy phát tải độc lập với VPS, với URL HTTPS staging đã được cấp phép và short code của đề fixture.
