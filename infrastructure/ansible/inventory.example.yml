@@ -6,12 +6,16 @@ atlas_vps:
       ansible_user: ubuntu
       ansible_port: 22
       ansible_ssh_private_key_file: ~/.ssh/id_ed25519
+      # Tên miền đã trỏ bản ghi A/AAAA về VPS. Caddy tự xin chứng chỉ HTTPS.
+      # Bỏ trống để chỉ truy cập qua SSH tunnel tới 127.0.0.1:18025.
+      # atlas_target_url: https://quizz.example.com
+      # Tạo sẵn giáo viên khi đặt thêm biến môi trường ATLAS_TEACHER_PASSWORD trên máy điều khiển.
+      # atlas_teacher_user: giaovien
+      # Mặc định dùng tag latest của nhánh main. Đổi để chạy image của nhánh khác.
+      # atlas_image_tag: branch-ten-nhanh
       # atlas_target_instance: default
       # atlas_target_app_port: 18025
       # atlas_target_db_port: 55433
-      # atlas_target_url: https://quizz.example.com
+      # atlas_build_jobs: 2
       # atlas_target_oauth_issuer: https://quizz.example.com/atlas-oauth/realms/atlas-connect
       # atlas_target_oauth_introspection: https://quizz.example.com/atlas-oauth/realms/atlas-connect/protocol/openid-connect/token/introspect
-      # atlas_image: ghcr.io/anpham120/atlas-quizz@sha256:...
-      # atlas_release_bundle: /path/to/atlas-quizz-linux.tar.gz
-      # atlas_build_jobs: 2

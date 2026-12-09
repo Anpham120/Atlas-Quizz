@@ -38,7 +38,6 @@
       register: atlas_source_archive
       delegate_to: localhost
       become: false
-      when: not atlas_release_override
 
     - name: Đóng gói các tệp build từ Git
       ansible.builtin.command:
@@ -52,48 +51,54 @@
           - "{{ atlas_source_archive.path }}/source.tar.gz"
       delegate_to: localhost
       become: false
-      when: not atlas_release_override
 
-    - name: Chuyển đầu vào build sang VPS
+    - name: Chuyển mã nguồn sang máy đích
       ansible.builtin.copy:
-        src: "{{ atlas_fallback_bundle.stat.path if atlas_release_override else atlas_source_archive.path ~ '/source.tar.gz' }}"
-        dest: "{{ atlas_workspace.path }}/build-input.tar.gz"
+        src: "{{ atlas_source_archive.path }}/source.tar.gz"
+        dest: "{{ atlas_workspace.path }}/source.tar.gz"
         mode: '0600'
-
-    - name: Giải nén gói binary và giao diện dự phòng
-      ansible.builtin.command:
-        argv: [python3, "{{ atlas_snapshot_script }}", release, "{{ atlas_workspace.path }}/build-input.tar.gz", "{{ atlas_build_context }}"]
-      when: atlas_release_override | length > 0
-
-    - name: Chuyển Dockerfile cho gói dự phòng
-      ansible.builtin.copy:
-        src: "{{ playbook_dir }}/../docker/bundle.Dockerfile"
-        dest: "{{ atlas_build_context }}/Dockerfile"
-        mode: '0600'
-      when: atlas_release_override | length > 0
 
     - name: Tạo thư mục build cho mã nguồn
       ansible.builtin.file:
         path: "{{ atlas_build_context }}"
         state: directory
         mode: '0700'
-      when: not atlas_release_override
 
     - name: Giải nén mã nguồn đã quản lý bằng Git
       ansible.builtin.unarchive:
-        src: "{{ atlas_workspace.path }}/build-input.tar.gz"
+        src: "{{ atlas_workspace.path }}/source.tar.gz"
         dest: "{{ atlas_build_context }}"
         remote_src: true
-      when: not atlas_release_override
 
     - name: Tạo builder với cache riêng
       ansible.builtin.command:
         argv: [docker, buildx, create, --driver, docker-container, --name, "{{ atlas_buildx_name }}"]
       register: atlas_builder
 
-    - name: Build và nạp image nội bộ
+    - name: Build và nạp image
       ansible.builtin.command:
-        argv: "{{ ['docker', 'buildx', 'build', '--builder', atlas_buildx_name, '--load', '--build-arg', 'VCS_REF=' ~ atlas_source_revision.stdout, '--tag', atlas_app_image] + (['--file', atlas_build_context ~ '/Dockerfile'] if atlas_release_override else ['--file', atlas_build_context ~ '/infrastructure/docker/Dockerfile', '--build-arg', 'ATLAS_SOURCE_ID=' ~ atlas_source_id, '--build-arg', 'BUILD_JOBS=' ~ atlas_compile_jobs]) + [atlas_build_context] }}"
+        argv:
+          - docker
+          - buildx
+          - build
+          - --builder
+          - "{{ atlas_buildx_name }}"
+          - --load
+          - --file
+          - "{{ atlas_build_context }}/infrastructure/docker/Dockerfile"
+          - --build-arg
+          - "VCS_REF={{ atlas_source_revision.stdout }}"
+          - --build-arg
+          - "ATLAS_SOURCE_ID={{ atlas_source_id }}"
+          - --build-arg
+          - "BUILD_JOBS={{ atlas_compile_jobs }}"
+          - --tag
+          - "{{ atlas_fallback_image }}"
+          - "{{ atlas_build_context }}"
+      register: atlas_build
+      until: atlas_build.rc == 0
+      retries: 2
+      delay: 20
 
   always:
     - name: Xóa builder và cache của lần build
@@ -108,3 +113,8 @@
       delegate_to: localhost
       become: false
       when: atlas_source_archive.path is defined
+
+    - name: Xóa mã nguồn tạm trên máy đích
+      ansible.builtin.file:
+        path: "{{ atlas_build_context }}"
+        state: absent

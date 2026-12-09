@@ -7,9 +7,16 @@
 
 - name: Tải image từ registry
   ansible.builtin.command:
-    argv: "{{ atlas_registry_cli + ['pull', atlas_pull_target] }}"
+    argv: [docker, pull, "{{ atlas_pull_target }}"]
   register: atlas_pull
   changed_when: "'Downloaded newer image' in atlas_pull.stdout"
+  failed_when: false
+
+- name: Xác nhận đã tải được image
+  ansible.builtin.assert:
+    that: atlas_pull.rc == 0
+    fail_msg: "Không tải được {{ atlas_pull_target }}: {{ atlas_pull.stderr_lines | last | default('lỗi registry') }}"
+    quiet: true
 
 - name: Đọc định danh image và digest đã tải
   ansible.builtin.command:
@@ -27,7 +34,6 @@
       (atlas_registry_repo ~ '@' ~ (atlas_digest_line | regex_replace('^Digest: ', ''))) if atlas_digest_line else
       (((atlas_pull_inspect.stdout | from_json | first).RepoDigests | default([], true) |
       select('match', '^' ~ (atlas_registry_repo | regex_escape) ~ '@sha256:[0-9a-f]{64}$') | first) | default('')) }}
-    atlas_resolved_source: "{{ ((atlas_pull_inspect.stdout | from_json | first).Config.Labels | default({}, true)).get('io.atlasquizz.source', '') }}"
 
 - name: Xác nhận image có digest từ registry
   ansible.builtin.assert:

@@ -32,7 +32,7 @@ x-atlas-app: &app
 
 services:
     postgres:
-        image: postgres:17.12
+        image: {{ atlas_postgres_image }}
         restart: unless-stopped
         environment:
             POSTGRES_DB: atlas_quizz
@@ -60,5 +60,20 @@ services:
             <<: *app-environment
             DATABASE_URL: ${AQ_MANAGED_MIGRATION_URL}
 
+{% if atlas_public_host %}
+    proxy:
+        image: {{ atlas_proxy_image }}
+        restart: unless-stopped
+        network_mode: host
+        command: [caddy, reverse-proxy, --from, '{{ atlas_public_host }}', --to, '127.0.0.1:${AQ_MANAGED_APP_PORT}']
+        volumes:
+            - caddy-data:/data
+            - caddy-config:/config
+{% endif %}
+
 volumes:
     postgres:
+{% if atlas_public_host %}
+    caddy-data:
+    caddy-config:
+{% endif %}

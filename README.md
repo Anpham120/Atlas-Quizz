@@ -55,7 +55,7 @@ npm run build
 npm audit --audit-level=high
 ```
 
-Để chạy luồng trình duyệt trên database fixture, chạy binary với asset đã build, rồi đặt `ATLAS_BROWSER_TEST_URL`, `ATLAS_BROWSER_TEST_USER`, `ATLAS_BROWSER_TEST_PASSWORD` và chạy `python tests/browser_smoke.py` với Python `playwright==1.49.1` đã cài Chromium. CI chạy smoke Chromium và MCP, sau đó đóng gói artifact Linux gồm binary, views và asset build.
+Để chạy luồng trình duyệt trên database fixture, chạy binary với asset đã build, rồi đặt `ATLAS_BROWSER_TEST_URL`, `ATLAS_BROWSER_TEST_USER`, `ATLAS_BROWSER_TEST_PASSWORD` và chạy `python tests/browser_smoke.py` với Python `playwright==1.49.1` đã cài Chromium. CI chạy smoke Chromium và MCP trước khi build image.
 
 ## Binary Linux và asset
 
@@ -63,82 +63,85 @@ Build bằng cargo build --locked --release và npm ci && npm run build. Chạy 
 
 Chạy `atlas-quizz migrate --force` với role migration trước khi khởi động binary mới. Dùng role runtime riêng theo [quyền PostgreSQL](docs/ARCHITECTURE.md#database-và-vận-hành). Với Nginx trên cùng máy, dùng [cấu hình proxy](infrastructure/nginx/atlas-quizz.conf) trong virtual host HTTPS và bật `ATLAS_TRUST_LOCAL_PROXY=true`. `ATLAS_LOCAL_METRICS=true` bật `/metrics` cho scrape qua loopback. Kết quả kiểm tra nằm trong [báo cáo tiến độ](docs/PROGRESS.md).
 
-## Triển khai theo đợt bằng Ansible
+## Quy trình phát triển và image
 
-Bộ lệnh `./atlas` chạy trên một VPS Linux từ thư mục repo. Cần Python 3.12 trở lên, `ansible-core`, Docker Compose và quyền dùng Docker. Môi trường kiểm thử dùng Ubuntu 24.04 và `ansible-core 2.20.12`. Cài Ansible một lần bằng các lệnh sau nếu máy chưa có `ansible-playbook`. [Tài liệu Ansible](https://docs.ansible.com/projects/ansible/latest/user_guide/playbooks_intro.html)
+Mỗi thay đổi làm trên một nhánh riêng. Push nhánh lên GitHub sẽ chạy [CI](.github/workflows/ci.yml) theo thứ tự:
 
-```bash
-python3 -m venv .atlas-artifacts/ansible
-.atlas-artifacts/ansible/bin/python -m pip install ansible-core==2.20.12
-export PATH="$PWD/.atlas-artifacts/ansible/bin:$PATH"
-```
+1. Kiểm tra frontend, Rust, test PostgreSQL, smoke Chromium và MCP.
+2. Build image và đẩy lên `ghcr.io/anpham120/atlas-quizz:src-<mã nguồn>`. Nếu mã nguồn build không đổi, CI dùng lại image đã có.
+3. Dùng Ansible triển khai image đó trên runner, triển khai lại lần hai, rồi thu hồi và xác nhận không còn container, volume, network hay image nào.
+4. Gắn tag `branch-<tên nhánh>` cho image đã qua bước 3. Nhánh `main` được gắn thêm `latest`.
 
-```bash
-./atlas deploy
-./atlas teacher
-./atlas backup
-./atlas publish
-./atlas cleanup
-./atlas restore backups/ten-ban-sao.tar.gz
-```
+Merge nhánh vào `main` khi CI đạt để cập nhật `latest`. Image là public, nên máy chủ kéo về không cần token. [Gói Atlas Quizz trên GitHub](https://github.com/users/Anpham120/packages/container/package/atlas-quizz)
 
-- `deploy` ưu tiên image Atlas Quizz ở `ghcr.io/anpham120/atlas-quizz`, dùng digest của image tải được để chạy ứng dụng và migration. Cấu hình Docker Compose giữ PostgreSQL trong volume riêng. Runbook kiểm tra `/readyz` và trang đăng nhập sau khởi động.
-- Khi image thiếu hoặc không chạy được, runbook dùng Dockerfile chung để build image từ các tệp Git cần thiết trên VPS. Build dùng builder tạm. Có thể chỉ định `atlas_release_bundle` hoặc truyền `./atlas deploy atlas-quizz-linux.tar.gz` để dùng gói binary làm đầu vào dự phòng sau khi thử registry.
-- `teacher` hỏi tên và mật khẩu qua terminal cho cơ sở dữ liệu mới. Bản phục hồi đã có tài khoản giáo viên từ dữ liệu gốc.
-- `backup` lưu một tệp `.tar.gz` trong `backups/`. Tệp chứa dữ liệu PostgreSQL, khóa ứng dụng cần cho phiên thi và checksum. Thư mục có quyền `0700`, tệp có quyền `0600` và đường dẫn được Git bỏ qua.
-- `publish` đưa chính image dự phòng đang chạy lên registry dưới tag gắn với ID image và lưu digest đã xác minh. Dùng digest này làm `atlas_image` khi triển khai mới hoặc chạy `restore` với bản sao do `cleanup` tạo.
-- `cleanup` tải lại image từ registry và so ID với image đang dùng trước khi dừng ứng dụng. Sau khi lưu tệp sao lưu cuối đã kiểm checksum trong `backups/`, lệnh xóa container, network, volume PostgreSQL và thư mục triển khai của instance. Nếu sao lưu lỗi, lệnh chạy lại ứng dụng nếu nó đang chạy trước đó. Tệp sao lưu và cache image có thể dùng lại cho lần triển khai tiếp.
-- `restore` kiểm checksum, phục hồi vào PostgreSQL của một instance trống và ưu tiên digest đã lưu trong bản sao tạo bởi `cleanup`. Dùng lại cùng tên instance và địa chỉ HTTPS để tiếp tục sử dụng liên kết và cookie đã cấp cho trình duyệt.
+## Triển khai bằng Ansible
 
-Ứng dụng lắng nghe mặc định tại `127.0.0.1:18025` và PostgreSQL tại `127.0.0.1:55433` trên VPS. Có thể dùng SSH port forwarding để truy cập nội bộ. Với HTTPS, cấu hình reverse proxy trỏ đến cổng ứng dụng và truyền `Host`, `X-Forwarded-Proto` như [mẫu Nginx](infrastructure/nginx/atlas-quizz.conf). Đặt `ATLAS_APP_URL=https://ten-mien` khi triển khai. Có thể dùng `ATLAS_INSTANCE`, `ATLAS_APP_PORT` và `ATLAS_DB_PORT` để chạy một instance thử riêng. Dùng lại cùng thư mục repo và `ATLAS_INSTANCE` khi chạy `backup`, `cleanup` hoặc `restore`. Bản staging đã cài thủ công dùng tài nguyên riêng.
-
-### Image trên GHCR
-
-GitHub Actions build image và xuất bản theo định danh của mã nguồn build. Runbook mặc định chọn tag tương ứng mã nguồn đang checkout. Có thể đặt `atlas_image` trong inventory thành một tag hoặc digest đã xuất bản. Dùng digest để ghim đúng bản khi chuyển VPS. [Gói Atlas Quizz trên GitHub](https://github.com/users/Anpham120/packages/container/package/atlas-quizz)
-
-GHCR tạo gói mới ở chế độ riêng tư. Trên máy chạy Ansible, đặt tên tài khoản và nhập PAT classic có quyền `read:packages` để triển khai, phục hồi hoặc dọn máy. Thao tác `publish` cho image dự phòng cần `write:packages`. Runbook dùng cấu hình đăng nhập tạm. [Tài liệu quyền truy cập GHCR](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)
+Máy điều khiển là máy cá nhân có Git, Python 3.12, `ansible-core` và SSH client. Với Windows, chạy trong WSL. Máy chủ đích là Ubuntu 24.04 mới cài, có một tài khoản SSH với quyền `sudo`. Runbook tự cài Python, Docker Engine và Compose v2 trên máy chủ.
 
 ```bash
-export ATLAS_GHCR_USER=Anpham120
-read -rs ATLAS_GHCR_TOKEN
-export ATLAS_GHCR_TOKEN
-```
-
-### Triển khai từ máy cá nhân
-
-Clone repo trên máy cá nhân có Git, Python, Ansible và SSH client. Với Windows, chạy Git và Ansible trong WSL. VPS đích là Ubuntu 24.04 với một tài khoản SSH có quyền `sudo`. Mỗi inventory chứa một VPS trong nhóm `atlas_vps`. Điền `ansible_host` bằng địa chỉ VPS và điều chỉnh tài khoản, cổng, đường dẫn khóa SSH nếu khác mẫu. [Yêu cầu của máy điều khiển Ansible](https://docs.ansible.com/projects/ansible/latest/installation_guide/intro_installation.html)
-
-```bash
-git clone --branch staging/atlas-load https://github.com/Anpham120/Atlas-Quizz.git
+git clone https://github.com/Anpham120/Atlas-Quizz.git
 cd Atlas-Quizz
+python3 -m venv ~/.venvs/atlas-ansible
+~/.venvs/atlas-ansible/bin/pip install ansible-core==2.20.12
+export PATH="$HOME/.venvs/atlas-ansible/bin:$PATH"
 cp infrastructure/ansible/inventory.example.yml infrastructure/ansible/inventory.local.yml
-# Sửa IP, tài khoản và đường dẫn khóa SSH trong inventory.local.yml.
+# Sửa IP, tài khoản SSH, tên miền và tên giáo viên trong inventory.local.yml.
+```
+
+### Khởi tạo
+
+```bash
+read -rs ATLAS_TEACHER_PASSWORD && export ATLAS_TEACHER_PASSWORD
 ansible-playbook -i infrastructure/ansible/inventory.local.yml infrastructure/ansible/runbook.yml
 ```
 
-Đối chiếu fingerprint của VPS với thông tin từ nhà cung cấp khi Ansible hỏi xác nhận host key lần đầu.
+Runbook thử image theo thứ tự sau và dùng image đầu tiên khởi động được:
 
-Runbook tự cài Python nếu thiếu, Docker Engine, Compose v2 và công cụ tạo tài khoản giáo viên qua SSH. VPS kéo image đã xuất bản từ GHCR. Khi cần build dự phòng, runbook chuyển các tệp build từ commit đang checkout hoặc gói `atlas_release_bundle` đã chỉ định. Ứng dụng chạy từ image trong cả hai trường hợp. Runbook khởi động PostgreSQL, chạy migration và nghiệm thu ứng dụng trước khi ghi nhận bản triển khai. Thêm `--ask-become-pass` nếu `sudo` yêu cầu mật khẩu. [Gói Docker trên Ubuntu 24.04](https://packages.ubuntu.com/search?keywords=docker&suite=noble)
+1. `latest` (hoặc `atlas_image_tag` trong inventory).
+2. Image CI của đúng mã nguồn đang checkout trên máy điều khiển.
+3. Image build dự phòng cho mã nguồn và kiến trúc CPU này, nếu đã từng được đẩy lên trước đó.
+4. Nếu cả ba đều lỗi, runbook chuyển mã nguồn của commit đang checkout lên máy chủ, build image tại đó rồi đẩy lên GHCR dưới tag `src-<mã nguồn>-<kiến trúc>`. Việc đẩy cần token có quyền `write:packages`. Không có token thì ứng dụng vẫn chạy, chỉ là bản build không được lưu lên GHCR.
 
-Khi build dự phòng, runbook cài Docker Buildx trên VPS nếu thiếu. Dùng `atlas_build_jobs` trong inventory để giới hạn số tác vụ biên dịch Rust đồng thời.
-
-Mặc định truy cập bằng SSH tunnel. Thay cổng, khóa và tên máy bằng thông tin trong inventory.
+Runbook tự dùng token của `gh` CLI trên máy điều khiển. Cấp quyền một lần:
 
 ```bash
-ssh -N -L 18025:127.0.0.1:18025 -p 22 -i ~/.ssh/id_ed25519 ubuntu@192.0.2.25
+gh auth refresh -h github.com -s write:packages
 ```
 
-Mở `http://127.0.0.1:18025`. Khi dùng tên miền công khai, đặt `atlas_target_url` thành địa chỉ HTTPS và cấu hình reverse proxy như mẫu Nginx ở trên.
+Hoặc đặt token riêng cho lần chạy:
+
+```bash
+export ATLAS_GHCR_USER=Anpham120
+read -rs ATLAS_GHCR_TOKEN && export ATLAS_GHCR_TOKEN
+```
+
+Sau mỗi lần thử, runbook kiểm tra binary, chạy migration, cấp quyền database theo tệp đi kèm image, rồi kiểm tra `/readyz` và trang đăng nhập. Một lần thử lỗi trên máy chủ mới sẽ bị xóa sạch trước khi chuyển sang image tiếp theo. Khi triển khai lại trên instance đang chạy, image mới lỗi sau migration thì runbook khôi phục cấu hình cũ và dừng lại.
+
+Khi `atlas_target_url` là `https://ten-mien`, Caddy chạy cùng instance và tự xin chứng chỉ Let's Encrypt. Bản ghi DNS phải trỏ về máy chủ và cổng 80, 443 phải mở. Nếu bỏ trống, ứng dụng chỉ nghe trên `127.0.0.1:18025`, truy cập bằng SSH tunnel:
+
+```bash
+ssh -N -L 18025:127.0.0.1:18025 ubuntu@192.0.2.25
+```
+
+Có `atlas_teacher_user` và `ATLAS_TEACHER_PASSWORD` thì runbook tạo sẵn tài khoản giáo viên. Nếu không, tạo sau bằng lệnh hỏi trực tiếp:
 
 ```bash
 ansible-playbook -i infrastructure/ansible/inventory.local.yml infrastructure/ansible/runbook.yml -e atlas_action=teacher
-ansible-playbook -i infrastructure/ansible/inventory.local.yml infrastructure/ansible/runbook.yml -e atlas_action=backup
-ansible-playbook -i infrastructure/ansible/inventory.local.yml infrastructure/ansible/runbook.yml -e atlas_action=publish
-ansible-playbook -i infrastructure/ansible/inventory.local.yml infrastructure/ansible/runbook.yml -e atlas_action=cleanup
-ansible-playbook -i infrastructure/ansible/inventory.local.yml infrastructure/ansible/runbook.yml -e atlas_action=restore -e atlas_snapshot_file=backups/ten-ban-sao.tar.gz
 ```
 
-Với SSH, `backup` và `cleanup` chuyển tệp về `backups/` trong repo trên máy điều khiển. `cleanup` xác minh image trên registry rồi khóa dữ liệu để chụp bản sao cuối. Volume được xóa sau khi tệp đã được lưu và kiểm checksum truyền trên máy điều khiển. Tệp cuối chứa digest image để `restore` chọn đúng bản. Dùng cùng tên instance khi đổi IP hoặc chuyển sang VPS mới để phục hồi cookie của ứng dụng trên cùng tên miền.
+### Thu hồi
+
+```bash
+ansible-playbook -i infrastructure/ansible/inventory.local.yml infrastructure/ansible/runbook.yml -e atlas_action=cleanup
+```
+
+Lệnh này không sao lưu. Nó xóa container, volume PostgreSQL, network, chứng chỉ Caddy, image Atlas Quizz, image PostgreSQL và Caddy, builder còn sót, cấu hình và bí mật của instance, rồi xóa `/opt/atlas-quizz-managed` khi không còn instance nào. Image đang được container khác dùng sẽ được giữ lại. Lệnh chạy lại nhiều lần vẫn an toàn. Docker Engine vẫn được giữ trên máy chủ.
+
+Để chuyển máy chủ, chạy thu hồi trên máy cũ, sửa `ansible_host` (và DNS nếu có tên miền), rồi chạy lại runbook.
+
+### Chạy trên chính máy đang dùng
+
+`./atlas deploy`, `./atlas teacher` và `./atlas cleanup` chạy cùng quy trình ngay trên máy hiện tại, với trạng thái nằm trong `.atlas-deploy/` của repo. CI dùng cách này. Các biến `ATLAS_INSTANCE`, `ATLAS_APP_PORT`, `ATLAS_DB_PORT`, `ATLAS_IMAGE` và `ATLAS_TEACHER_USER` thay cho giá trị trong inventory. Thêm `--inventory inventory.local.yml` trước tên lệnh để chạy qua SSH.
 
 ## Tài khoản giáo viên trên staging
 

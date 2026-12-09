@@ -32,5 +32,6 @@ COPY --from=frontend /src/public/build ./public/build
 COPY --chown=65534:65534 resources/views ./resources/views
 COPY --chown=65534:65534 public/atlas.svg ./public/atlas.svg
 COPY --chown=65534:65534 public/fonts ./public/fonts
+COPY --chown=65534:65534 database/grants.sql ./database/grants.sql
 USER 65534:65534
 ENTRYPOINT ["/app/atlas-quizz"]

@@ -1,45 +1,72 @@
 ---
-- name: Nhập tên giáo viên
-  ansible.builtin.pause:
-    prompt: Tên đăng nhập giáo viên
-  register: atlas_teacher_user
-  no_log: true
-
-- name: Nhập mật khẩu giáo viên
-  ansible.builtin.pause:
-    prompt: Mật khẩu giáo viên
-    echo: false
-  register: atlas_teacher_password
-  no_log: true
-
-- name: Xác thực lần nhập mật khẩu thứ hai
-  ansible.builtin.pause:
-    prompt: Nhập lại mật khẩu giáo viên
-    echo: false
-  register: atlas_teacher_confirmation
-  no_log: true
-
-- name: Kiểm tra thông tin nhập
-  ansible.builtin.assert:
-    that:
-      - atlas_teacher_user.user_input | trim | length > 0
-      - atlas_teacher_password.user_input | length >= 12
-      - atlas_teacher_password.user_input == atlas_teacher_confirmation.user_input
-  no_log: true
-
-- name: Chuyển trợ giúp nhập thông tin giáo viên lên VPS
-  ansible.builtin.copy:
-    src: teacher.py
-    dest: "{{ atlas_workspace.path }}/teacher.py"
-    mode: '0600'
-  become: false
-
-- name: Khởi tạo giáo viên trên VPS
+- name: Kiểm tra tài khoản giáo viên hiện có
   ansible.builtin.command:
-    argv: "{{ ['python3', atlas_workspace.path ~ '/teacher.py'] + atlas_compose + ['run', '--rm', '--no-deps', 'migrate', 'atlas:teacher'] }}"
-    stdin: "{{ {'username': atlas_teacher_user.user_input, 'password': atlas_teacher_password.user_input} | to_json }}"
-  no_log: true
+    argv: "{{ atlas_teacher_compose + ['exec', '-T', '--user', 'postgres', 'postgres', 'psql', '-XqAt', '-U', 'postgres', '-d', 'atlas_quizz', '-c', 'SELECT count(*) FROM admin_accounts'] }}"
+  register: atlas_teacher_count
+  changed_when: false
 
-- name: Xác nhận tài khoản giáo viên đã được tạo
+- name: Tạo tài khoản giáo viên đầu tiên
+  when: atlas_teacher_count.stdout | trim == '0' and (atlas_teacher_prompt or atlas_teacher_name | length > 0)
+  block:
+    - name: Nhập tên giáo viên
+      ansible.builtin.pause:
+        prompt: Tên đăng nhập giáo viên
+      register: atlas_teacher_user_prompt
+      when: atlas_teacher_prompt
+
+    - name: Nhập mật khẩu giáo viên
+      ansible.builtin.pause:
+        prompt: Mật khẩu giáo viên
+        echo: false
+      register: atlas_teacher_password_prompt
+      no_log: true
+      when: atlas_teacher_prompt
+
+    - name: Xác thực lần nhập mật khẩu thứ hai
+      ansible.builtin.pause:
+        prompt: Nhập lại mật khẩu giáo viên
+        echo: false
+      register: atlas_teacher_confirmation
+      no_log: true
+      when: atlas_teacher_prompt
+
+    - name: Chọn thông tin giáo viên
+      ansible.builtin.set_fact:
+        atlas_teacher:
+          username: "{{ atlas_teacher_user_prompt.user_input | trim if atlas_teacher_prompt else atlas_teacher_name | trim }}"
+          password: "{{ atlas_teacher_password_prompt.user_input if atlas_teacher_prompt else atlas_teacher_secret }}"
+          confirmation: "{{ atlas_teacher_confirmation.user_input if atlas_teacher_prompt else atlas_teacher_secret }}"
+      no_log: true
+
+    - name: Kiểm tra thông tin nhập
+      ansible.builtin.assert:
+        that:
+          - atlas_teacher.username | length > 0
+          - atlas_teacher.password | length >= 12
+          - atlas_teacher.password == atlas_teacher.confirmation
+        fail_msg: Tên không được trống, mật khẩu cần ít nhất 12 ký tự và hai lần nhập phải khớp.
+      no_log: true
+
+    - name: Chuyển trợ giúp nhập thông tin giáo viên
+      ansible.builtin.copy:
+        src: teacher.py
+        dest: "{{ atlas_workspace.path }}/teacher.py"
+        mode: '0600'
+      become: false
+
+    - name: Khởi tạo giáo viên
+      ansible.builtin.command:
+        argv: "{{ [atlas_helper_python, atlas_workspace.path ~ '/teacher.py'] + atlas_teacher_compose + ['run', '--rm', '--no-deps', 'migrate', 'atlas:teacher'] }}"
+        stdin: "{{ {'username': atlas_teacher.username, 'password': atlas_teacher.password} | to_json }}"
+      no_log: true
+
+    - name: Xác nhận tài khoản giáo viên đã được tạo
+      ansible.builtin.debug:
+        msg: "Đã tạo tài khoản giáo viên {{ atlas_teacher.username }}."
+
+- name: Nhắc tạo tài khoản giáo viên
   ansible.builtin.debug:
-    msg: Đã tạo tài khoản giáo viên trên VPS.
+    msg: >-
+      Instance chưa có tài khoản giáo viên. Chạy lại runbook với -e atlas_action=teacher,
+      hoặc khai báo atlas_teacher_user và ATLAS_TEACHER_PASSWORD trước khi deploy.
+  when: atlas_teacher_count.stdout | trim == '0' and not atlas_teacher_prompt and atlas_teacher_name | length == 0
