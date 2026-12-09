@@ -16,6 +16,8 @@
     get_checksum: true
     checksum_algorithm: sha256
   register: atlas_bundle
+  delegate_to: localhost
+  become: false
 
 - name: Xác nhận có gói release
   ansible.builtin.assert:
@@ -44,6 +46,8 @@
 - name: Áp dụng gói triển khai
   vars:
     atlas_release: "{{ atlas_state }}/releases/{{ atlas_bundle.stat.checksum }}"
+    atlas_bundle_source: "{{ (atlas_workspace.path ~ '/release.tar.gz') if atlas_remote else atlas_bundle.stat.path }}"
+    atlas_restore_source: "{{ (atlas_workspace.path ~ '/snapshot.tar.gz') if atlas_remote else lookup('ansible.builtin.env', 'ATLAS_SNAPSHOT') }}"
   block:
     - name: Tạo thư mục thử giải nén bản sao lưu
       ansible.builtin.tempfile:
@@ -53,13 +57,20 @@
       register: atlas_restore_dir
       when: atlas_operation == 'restore'
 
+    - name: Chuyển bản sao lưu đến VPS
+      ansible.builtin.copy:
+        src: "{{ lookup('ansible.builtin.env', 'ATLAS_SNAPSHOT') }}"
+        dest: "{{ atlas_restore_source }}"
+        mode: '0600'
+      when: atlas_remote and atlas_operation == 'restore'
+
     - name: Xác minh toàn bộ checksum của bản sao lưu
       ansible.builtin.command:
         argv:
           - python3
           - "{{ atlas_snapshot_script }}"
           - extract
-          - "{{ lookup('ansible.builtin.env', 'ATLAS_SNAPSHOT') }}"
+          - "{{ atlas_restore_source }}"
           - "{{ atlas_restore_dir.path }}"
       when: atlas_operation == 'restore'
 
@@ -72,9 +83,23 @@
         - "{{ atlas_state }}"
         - "{{ atlas_state }}/releases"
 
+    - name: Kiểm tra release đã có trên VPS
+      ansible.builtin.stat:
+        path: "{{ atlas_release }}/atlas-quizz"
+        get_checksum: false
+      register: atlas_release_exists
+      when: atlas_remote
+
+    - name: Chuyển gói release đến VPS
+      ansible.builtin.copy:
+        src: "{{ atlas_bundle.stat.path }}"
+        dest: "{{ atlas_bundle_source }}"
+        mode: '0600'
+      when: atlas_remote and not atlas_release_exists.stat.exists
+
     - name: Giải nén release theo checksum
       ansible.builtin.command:
-        argv: [python3, "{{ atlas_snapshot_script }}", release, "{{ atlas_bundle.stat.path }}", "{{ atlas_release }}"]
+        argv: [python3, "{{ atlas_snapshot_script }}", release, "{{ atlas_bundle_source }}", "{{ atlas_release }}"]
         creates: "{{ atlas_release }}/atlas-quizz"
 
     - name: Khôi phục khóa ứng dụng
@@ -82,6 +107,7 @@
         src: "{{ atlas_restore_dir.path }}/app-key"
         dest: "{{ atlas_state }}/app-key"
         mode: '0600'
+        remote_src: true
       no_log: true
       when: atlas_operation == 'restore'
 
@@ -100,6 +126,13 @@
           value: "{{ lookup('ansible.builtin.password', '/dev/null length=40 chars=ascii_letters,digits') }}"
       no_log: true
 
+    - name: Đọc bí mật của instance từ máy đích
+      ansible.builtin.slurp:
+        src: "{{ atlas_state }}/{{ item }}"
+      loop: [app-key, postgres-password, app-db-password]
+      register: atlas_secrets
+      no_log: true
+
     - name: Cài cấu hình Docker Compose
       ansible.builtin.template:
         src: compose.yml.j2
@@ -112,8 +145,9 @@
         dest: "{{ atlas_state }}/candidate.env"
         mode: '0600'
       vars:
-        atlas_postgres_password: "{{ lookup('ansible.builtin.file', atlas_state ~ '/postgres-password') }}"
-        atlas_role_password: "{{ lookup('ansible.builtin.file', atlas_state ~ '/app-db-password') }}"
+        atlas_app_key: "{{ atlas_secrets.results[0].content | b64decode | trim }}"
+        atlas_postgres_password: "{{ atlas_secrets.results[1].content | b64decode | trim }}"
+        atlas_role_password: "{{ atlas_secrets.results[2].content | b64decode | trim }}"
       no_log: true
 
     - name: Khởi động PostgreSQL

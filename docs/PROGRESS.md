@@ -193,6 +193,12 @@ Các tình huống riêng trên cùng release `6148e12` đều đạt ngưỡng 
 - Tệp sao lưu hỏng bị từ chối trước khi dựng instance. Sau khi phục hồi từ tệp `tar.gz` hợp lệ và khởi động lại, hash của tài khoản, câu hỏi, phiên bản đề, lượt thi, đáp án, kết quả và khóa ứng dụng đều trùng nguồn. Role ứng dụng bị PostgreSQL từ chối quyền đổi mật khẩu quản trị, `TRUNCATE` lượt thi và `CREATE` trong schema. Xem [cách vận hành](../README.md#triển-khai-theo-đợt-bằng-ansible).
 - `./atlas package` build thành công gói release khoảng 17 MiB. `./atlas deploy` dùng gói mặc định này để chạy instance mới. `readyz` và trang đăng nhập hoạt động qua header proxy HTTPS. Lệnh phục hồi bị từ chối khi instance đích đang chạy. Hai instance thử đã được dọn và cổng được giải phóng.
 
+### Provisioning VPS mới qua SSH
+
+- Thêm inventory mẫu và `./atlas --inventory ... deploy`. Máy điều khiển chạy Ansible, chuyển gói binary và asset sang VPS, chuẩn bị Python nếu thiếu, cài Docker Engine và Compose v2 rồi khởi động ứng dụng. Mặc định truy cập qua SSH tunnel. Dữ liệu cấu hình trên VPS nằm dưới `/opt/atlas-quizz-managed`.
+- Kiểm thử trên máy ảo Ubuntu 24.04.5 mới, xác nhận Docker chưa được cài trước lần chạy đầu. Ansible cài Docker 29.1.3 và Compose v2 2.40.3, khởi động Docker, lấy các image và trả `readyz` thành công. Qua SSH tunnel, Chromium đăng nhập bằng tài khoản tạo qua inventory, nhập và công bố đề, làm bài, đồng bộ ngoại tuyến và xem kết quả.
+- Bản sao lưu được xác minh khi truyền về `backups/` trên máy điều khiển trước khi xóa volume trên VPS. Kiểm thử từ chối thư mục nhận có quyền quá rộng xác nhận ứng dụng được chạy lại và dữ liệu giữ nguyên. Sau khi xóa instance và chạy `restore` qua SSH, hash của tài khoản, đề thi, lượt làm, đáp án, kết quả và khóa ứng dụng trùng bản gốc. Lệnh triển khai tại chỗ cũng được chạy lại với gói release. [Hướng dẫn inventory](../README.md#khởi-tạo-vps-mới-qua-ssh)
+
 ## Phase 7 — Atlas Connect thử nghiệm cục bộ
 
 - Thêm adapter rmcp 3.12.1 trong `src/integrations/mcp/`, dịch vụ credential `src/actions/connections.rs`, migration `create_mcp_credentials`, handler quản trị, trang `Admin/Connect.tsx` và `tests/mcp_smoke.py`. Bảy tool phục vụ schema, parser, draft, batch, kiểm tra và hàng chờ duyệt. Credential có phạm vi, ngày hết hạn, quota và thu hồi. Tool dùng chung parser và dịch vụ draft với web.

@@ -89,6 +89,35 @@ export PATH="$PWD/.atlas-artifacts/ansible/bin:$PATH"
 
 Ứng dụng lắng nghe mặc định tại `127.0.0.1:18025` và PostgreSQL tại `127.0.0.1:55433` trên VPS. Có thể dùng SSH port forwarding để truy cập nội bộ. Với HTTPS, cấu hình reverse proxy trỏ đến cổng ứng dụng và truyền `Host`, `X-Forwarded-Proto` như [mẫu Nginx](infrastructure/nginx/atlas-quizz.conf). Đặt `ATLAS_APP_URL=https://ten-mien` khi triển khai. Có thể dùng `ATLAS_INSTANCE`, `ATLAS_APP_PORT` và `ATLAS_DB_PORT` để chạy một instance thử riêng. Dùng lại cùng thư mục repo và `ATLAS_INSTANCE` khi chạy `backup`, `cleanup` hoặc `restore`. Bản staging đã cài thủ công dùng tài nguyên riêng.
 
+### Khởi tạo VPS mới qua SSH
+
+Chạy các lệnh từ máy điều khiển có repo, Ansible và gói release. VPS đích là Ubuntu 24.04 với một tài khoản SSH có quyền `sudo`. Mỗi inventory chứa một VPS trong nhóm `atlas_vps`. Tạo inventory rồi điền IP, cổng SSH, tên tài khoản và đường dẫn khóa SSH trên máy điều khiển.
+
+```bash
+cp infrastructure/ansible/inventory.example.yml infrastructure/ansible/inventory.local.yml
+# Sửa IP, tài khoản và khóa SSH trong inventory.local.yml rồi xác nhận host key bằng SSH.
+./atlas --inventory infrastructure/ansible/inventory.local.yml deploy
+./atlas --inventory infrastructure/ansible/inventory.local.yml teacher
+```
+
+`deploy` qua SSH tự cài Python nếu thiếu, Docker Engine, Compose v2 và công cụ tạo tài khoản giáo viên. Ansible chuyển gói release đến VPS, khởi động PostgreSQL, chạy migration và kiểm tra `/readyz`. Máy đích dùng gói binary và asset đã build trên máy điều khiển. Khi tài khoản `sudo` cần mật khẩu, đặt `--ask-become-pass` ngay sau đường dẫn inventory. [Gói Docker trên Ubuntu 24.04](https://packages.ubuntu.com/search?keywords=docker&suite=noble)
+
+Mặc định truy cập bằng SSH tunnel. Thay cổng, khóa và tên máy bằng thông tin trong inventory.
+
+```bash
+ssh -N -L 18025:127.0.0.1:18025 -p 22 -i ~/.ssh/id_ed25519 ubuntu@192.0.2.25
+```
+
+Mở `http://127.0.0.1:18025`. Khi dùng tên miền công khai, đặt `atlas_target_url` thành địa chỉ HTTPS và cấu hình reverse proxy như mẫu Nginx ở trên.
+
+```bash
+./atlas --inventory infrastructure/ansible/inventory.local.yml backup
+./atlas --inventory infrastructure/ansible/inventory.local.yml cleanup
+./atlas --inventory infrastructure/ansible/inventory.local.yml restore backups/ten-ban-sao.tar.gz
+```
+
+Với SSH, `backup` và `cleanup` chuyển tệp về `backups/` trong repo trên máy điều khiển. `cleanup` chỉ xóa volume sau khi tệp đã được lưu và kiểm checksum truyền trên máy điều khiển. Dùng cùng tên instance khi đổi IP hoặc chuyển sang VPS mới để phục hồi cookie của ứng dụng trên cùng tên miền.
+
 ## Tài khoản giáo viên trên staging
 
 Mở [Quản trị Atlas Quizz](https://quizz.atlasplatform12.tech/admin) và đăng nhập bằng tài khoản giáo viên. Môi trường staging hiện dùng tên đăng nhập `atlas-stage-teacher`.

@@ -40,12 +40,29 @@ def validate_app_key(path):
         raise ValueError("Khóa ứng dụng trong bản sao lưu không hợp lệ.")
 
 
-def create_snapshot(state, project, backups):
-    validate_app_key(state / "app-key")
+def ensure_private_directory(backups):
     backups.mkdir(mode=0o700, exist_ok=True)
     flags = backups.lstat()
     if not stat.S_ISDIR(flags.st_mode) or stat.S_IMODE(flags.st_mode) != 0o700 or flags.st_uid != os.getuid():
         raise ValueError("Thư mục backups phải thuộc người chạy lệnh và có quyền 0700.")
+
+
+def publish_snapshot(source, output):
+    ensure_private_directory(output.parent)
+    source.chmod(0o600)
+    with source.open("rb") as stream:
+        os.fsync(stream.fileno())
+    os.link(source, output)
+    directory = os.open(output.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
+def create_snapshot(state, project, backups, pg_backup_script):
+    validate_app_key(state / "app-key")
+    ensure_private_directory(backups)
 
     container = subprocess.check_output(
         compose(state, project, "runtime.env") + ["ps", "--status", "running", "--quiet", "postgres"],
@@ -57,7 +74,7 @@ def create_snapshot(state, project, backups):
     with tempfile.TemporaryDirectory(prefix=".snapshot-", dir=backups) as work:
         temporary = Path(work)
         subprocess.run(
-            ["bash", POSTGRES_DIR / "backup.sh"],
+            ["bash", pg_backup_script],
             env={
                 **os.environ,
                 "ATLAS_BACKUP_DIR": work,
@@ -74,16 +91,9 @@ def create_snapshot(state, project, backups):
         with tarfile.open(pending, "w:gz") as archive:
             for name in SNAPSHOT_FILES:
                 archive.add(snapshot / name, arcname=name)
-        with pending.open("rb") as stream:
-            os.fsync(stream.fileno())
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         output = backups / f"{project}-{timestamp}-{temporary.name.removeprefix('.snapshot-')}.tar.gz"
-        os.link(pending, output)
-        directory = os.open(backups, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(directory)
-        finally:
-            os.close(directory)
+        publish_snapshot(pending, output)
         print(output)
 
 
@@ -146,6 +156,12 @@ def main():
     create.add_argument("state", type=Path)
     create.add_argument("project")
     create.add_argument("backups", type=Path)
+    create.add_argument("--pg-backup-script", type=Path, default=POSTGRES_DIR / "backup.sh")
+    prepare = commands.add_parser("prepare-backups")
+    prepare.add_argument("destination", type=Path)
+    publish = commands.add_parser("publish")
+    publish.add_argument("source", type=Path)
+    publish.add_argument("destination", type=Path)
     extract = commands.add_parser("extract")
     extract.add_argument("source", type=Path)
     extract.add_argument("destination", type=Path)
@@ -160,7 +176,11 @@ def main():
 
     match arguments.action:
         case "create":
-            create_snapshot(arguments.state, arguments.project, arguments.backups)
+            create_snapshot(arguments.state, arguments.project, arguments.backups, arguments.pg_backup_script)
+        case "prepare-backups":
+            ensure_private_directory(arguments.destination)
+        case "publish":
+            publish_snapshot(arguments.source, arguments.destination)
         case "extract":
             extract_snapshot(arguments.source, arguments.destination)
         case "restore":
@@ -170,4 +190,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (OSError, ValueError, tarfile.TarError, subprocess.CalledProcessError) as error:
+        raise SystemExit(str(error)) from None

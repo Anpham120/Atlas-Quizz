@@ -22,3 +22,4 @@
 /.atlas-artifacts/
 /.atlas-deploy/
 /backups/
+/infrastructure/ansible/inventory.local.yml

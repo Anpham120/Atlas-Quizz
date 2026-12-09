@@ -1,37 +1,51 @@
 ---
-- name: Vận hành Atlas Quizz trên VPS
+- name: Kiểm tra inventory trên máy điều khiển
   hosts: localhost
   connection: local
   gather_facts: false
+  tasks:
+    - name: Xác nhận inventory có đúng một VPS
+      ansible.builtin.assert:
+        that: groups.get('atlas_vps', []) | length == 1
+        fail_msg: Inventory cần đúng một VPS trong nhóm atlas_vps.
+        quiet: true
+      when: lookup('ansible.builtin.env', 'ATLAS_REMOTE') == '1'
+
+- name: Vận hành Atlas Quizz trên VPS
+  hosts: "{{ 'atlas_vps' if lookup('ansible.builtin.env', 'ATLAS_REMOTE') == '1' else 'localhost' }}"
+  become: "{{ atlas_remote }}"
+  gather_facts: false
   vars:
+    atlas_remote: "{{ lookup('ansible.builtin.env', 'ATLAS_REMOTE') == '1' }}"
     atlas_operation: "{{ lookup('ansible.builtin.env', 'ATLAS_OPERATION') }}"
-    atlas_root: "{{ lookup('ansible.builtin.env', 'ATLAS_REPO_ROOT') }}"
-    atlas_instance: "{{ lookup('ansible.builtin.env', 'ATLAS_INSTANCE') }}"
-    atlas_state: "{{ lookup('ansible.builtin.env', 'ATLAS_MANAGED_DIR') }}"
-    atlas_project: "{{ lookup('ansible.builtin.env', 'ATLAS_COMPOSE_PROJECT') }}"
-    atlas_backup_dir: "{{ atlas_root }}/backups"
-    atlas_app_port: "{{ lookup('ansible.builtin.env', 'ATLAS_APP_PORT') | default('18025', true) }}"
-    atlas_db_port: "{{ lookup('ansible.builtin.env', 'ATLAS_DB_PORT') | default('55433', true) }}"
-    atlas_url: "{{ lookup('ansible.builtin.env', 'ATLAS_APP_URL') | default('http://127.0.0.1:' ~ atlas_app_port, true) }}"
+    atlas_controller_root: "{{ lookup('ansible.builtin.env', 'ATLAS_REPO_ROOT') }}"
+    atlas_root: "{{ '/opt/atlas-quizz-managed' if atlas_remote else atlas_controller_root }}"
+    atlas_instance: "{{ atlas_target_instance | default(lookup('ansible.builtin.env', 'ATLAS_INSTANCE')) }}"
+    atlas_state: "{{ atlas_root }}/.atlas-deploy/{{ atlas_instance }}"
+    atlas_remote_lock: "{{ atlas_root }}/.atlas-deploy/.{{ atlas_instance }}.lock"
+    atlas_project: "atlas-quizz-{{ (atlas_state | hash('sha256'))[:16] }}"
+    atlas_backup_dir: "{{ atlas_controller_root }}/backups"
+    atlas_app_port: "{{ atlas_target_app_port | default(lookup('ansible.builtin.env', 'ATLAS_APP_PORT') | default('18025', true)) | string }}"
+    atlas_db_port: "{{ atlas_target_db_port | default(lookup('ansible.builtin.env', 'ATLAS_DB_PORT') | default('55433', true)) | string }}"
+    atlas_url: "{{ atlas_target_url | default(lookup('ansible.builtin.env', 'ATLAS_APP_URL') | default('http://127.0.0.1:' ~ atlas_app_port, true)) }}"
     atlas_compose_base: [docker, compose, --project-name, "{{ atlas_project }}", --file, "{{ atlas_state }}/compose.yml"]
     atlas_compose: "{{ atlas_compose_base + ['--env-file', atlas_state ~ '/runtime.env'] }}"
     atlas_candidate: "{{ atlas_compose_base + ['--env-file', atlas_state ~ '/candidate.env'] }}"
-    atlas_snapshot_script: "{{ playbook_dir }}/snapshot.py"
+    atlas_snapshot_script: "{{ (atlas_workspace.path ~ '/snapshot.py') if atlas_remote else (playbook_dir ~ '/snapshot.py') }}"
+    atlas_pg_backup_script: "{{ (atlas_workspace.path ~ '/backup.sh') if atlas_remote else (playbook_dir ~ '/../postgres/backup.sh') }}"
   tasks:
     - name: Kiểm tra lệnh và phạm vi quản lý
       ansible.builtin.assert:
         that:
-          - atlas_operation in ['deploy', 'restore', 'backup', 'cleanup']
+          - ansible_play_hosts_all | length == 1
+          - atlas_operation in ['deploy', 'restore', 'teacher', 'backup', 'cleanup']
           - atlas_root.startswith('/') and atlas_root != '/'
           - atlas_instance is match('^[a-z][a-z0-9-]{0,24}$')
-          - atlas_state == atlas_root ~ '/.atlas-deploy/' ~ atlas_instance
-          - atlas_project == 'atlas-quizz-' ~ (atlas_state | hash('sha256'))[:16]
         quiet: true
 
-    - name: Kiểm tra Docker Compose
-      ansible.builtin.command:
-        argv: [docker, compose, version]
-      changed_when: false
+    - name: Chuẩn bị Ubuntu qua SSH
+      ansible.builtin.include_tasks: provision.yml
+      when: atlas_remote and atlas_operation in ['deploy', 'restore']
 
     - name: Kiểm tra trạng thái instance
       ansible.builtin.stat:
@@ -39,20 +53,93 @@
         follow: false
       register: atlas_existing
 
-    - name: Kiểm tra quyền sở hữu thư mục instance
+    - name: Kiểm tra phạm vi thư mục instance
       ansible.builtin.assert:
         that:
           - not atlas_existing.stat.exists or (atlas_existing.stat.isdir and not atlas_existing.stat.islnk)
+          - atlas_existing.stat.exists or atlas_operation not in ['backup', 'teacher']
         quiet: true
 
-    - name: Chạy quy trình triển khai
-      ansible.builtin.include_tasks: deploy.yml
-      when: atlas_operation in ['deploy', 'restore']
+    - name: Xác định instance cần xử lý
+      ansible.builtin.set_fact:
+        atlas_should_operate: "{{ atlas_operation != 'cleanup' or atlas_existing.stat.exists }}"
 
-    - name: Tạo bản sao lưu
-      ansible.builtin.include_tasks: backup.yml
-      when: atlas_operation == 'backup'
+    - name: Chạy các bước cho instance
+      when: atlas_should_operate
+      block:
+        - name: Khóa thao tác trên VPS
+          ansible.builtin.command:
+            argv: [mkdir, -m, '0700', --, "{{ atlas_remote_lock }}"]
+          register: atlas_locked
+          when: atlas_remote
 
-    - name: Dọn bản Atlas Quizz được quản lý
-      ansible.builtin.include_tasks: cleanup.yml
-      when: atlas_operation == 'cleanup' and atlas_existing.stat.exists
+        - name: Đọc lại trạng thái instance sau khi khóa
+          ansible.builtin.stat:
+            path: "{{ atlas_state }}"
+            follow: false
+          register: atlas_locked_state
+          when: atlas_remote
+
+        - name: Dùng trạng thái vừa xác minh cho lệnh từ xa
+          ansible.builtin.set_fact:
+            atlas_existing: "{{ atlas_locked_state }}"
+          when: atlas_remote
+
+        - name: Xác nhận thư mục sau khi khóa
+          ansible.builtin.assert:
+            that: not atlas_existing.stat.exists or (atlas_existing.stat.isdir and not atlas_existing.stat.islnk)
+            quiet: true
+
+        - name: Kiểm tra Docker Compose
+          ansible.builtin.command:
+            argv: [docker, compose, version]
+          changed_when: false
+
+        - name: Chuẩn bị thư mục truyền tệp trên VPS
+          ansible.builtin.tempfile:
+            state: directory
+            prefix: atlas-transfer-
+          register: atlas_workspace
+          become: false
+          when: atlas_remote
+
+        - name: Chuyển công cụ phục hồi và sao lưu lên VPS
+          ansible.builtin.copy:
+            src: "{{ item.src }}"
+            dest: "{{ atlas_workspace.path }}/{{ item.name }}"
+            mode: '0600'
+          become: false
+          loop:
+            - src: "{{ playbook_dir }}/snapshot.py"
+              name: snapshot.py
+            - src: "{{ playbook_dir }}/../postgres/backup.sh"
+              name: backup.sh
+          when: atlas_remote and atlas_operation != 'teacher'
+
+        - name: Chạy quy trình triển khai
+          ansible.builtin.include_tasks: deploy.yml
+          when: atlas_operation in ['deploy', 'restore']
+
+        - name: Tạo tài khoản giáo viên
+          ansible.builtin.include_tasks: teacher.yml
+          when: atlas_operation == 'teacher'
+
+        - name: Tạo bản sao lưu
+          ansible.builtin.include_tasks: backup.yml
+          when: atlas_operation == 'backup'
+
+        - name: Dọn bản Atlas Quizz được quản lý
+          ansible.builtin.include_tasks: cleanup.yml
+          when: atlas_operation == 'cleanup' and atlas_existing.stat.exists
+
+      always:
+        - name: Xóa tệp truyền tạm trên VPS
+          ansible.builtin.file:
+            path: "{{ atlas_workspace.path }}"
+            state: absent
+          when: atlas_workspace.path is defined
+
+        - name: Mở khóa thao tác trên VPS
+          ansible.builtin.command:
+            argv: [rmdir, --, "{{ atlas_remote_lock }}"]
+          when: atlas_locked is defined and atlas_locked.rc | default(1) == 0

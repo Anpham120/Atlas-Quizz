@@ -4,6 +4,7 @@ umask 077
 
 usage() {
     cat <<'HELP'
+./atlas --inventory inventory.yml [--ask-become-pass] <lệnh>
 ./atlas package [release.tar.gz]
 ./atlas deploy [release.tar.gz]
 ./atlas teacher
@@ -16,6 +17,18 @@ HELP
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 cd "$root"
 default_release="$root/.atlas-artifacts/atlas-quizz-linux.tar.gz"
+inventory_args=(-i localhost, -c local)
+export ATLAS_REMOTE=0
+if [[ ${1:-} == --inventory ]]; then
+    (($# >= 3)) || { usage >&2; exit 2; }
+    inventory_args=(-i "$(realpath -e -- "$2")")
+    export ATLAS_REMOTE=1
+    shift 2
+    if [[ ${1:-} == --ask-become-pass ]]; then
+        inventory_args+=(--ask-become-pass)
+        shift
+    fi
+fi
 operation=${1:-help}
 if (($#)); then shift; fi
 
@@ -64,13 +77,13 @@ mkdir -p -- "$root/.atlas-deploy"
 exec {lock_fd}>"$root/.atlas-deploy/$instance.lock"
 flock -n "$lock_fd" || { printf 'Một lệnh Atlas khác đang chạy trên bản này.\n' >&2; exit 1; }
 
-if [[ $operation == teacher ]]; then
+if [[ $operation == teacher && $ATLAS_REMOTE == 0 ]]; then
     exec docker compose --project-name "$ATLAS_COMPOSE_PROJECT" \
         --env-file "$ATLAS_MANAGED_DIR/runtime.env" -f "$ATLAS_MANAGED_DIR/compose.yml" \
         run --rm --no-deps migrate atlas:teacher
 fi
 
-command -v ansible-playbook >/dev/null || { printf 'Cần cài ansible-core trên VPS.\n' >&2; exit 1; }
+command -v ansible-playbook >/dev/null || { printf 'Cần cài ansible-core trên máy chạy lệnh.\n' >&2; exit 1; }
 if [[ $operation == restore ]]; then
     export ATLAS_SNAPSHOT
     ATLAS_SNAPSHOT=$(realpath -e -- "$1")
@@ -84,4 +97,4 @@ if [[ $operation == deploy || $operation == restore ]]; then
     ATLAS_RELEASE_BUNDLE=$(realpath -e -- "${1:-$default_release}")
 fi
 
-exec ansible-playbook -i localhost, -c local infrastructure/ansible/site.yml
+exec ansible-playbook "${inventory_args[@]}" infrastructure/ansible/site.yml

@@ -1,0 +1,62 @@
+---
+- name: Kiểm tra thư mục sao lưu trên máy điều khiển
+  ansible.builtin.command:
+    argv: [python3, "{{ playbook_dir }}/snapshot.py", prepare-backups, "{{ atlas_backup_dir }}"]
+  delegate_to: localhost
+  become: false
+  changed_when: false
+
+- name: Xác định chủ sở hữu của thư mục truyền SSH
+  ansible.builtin.stat:
+    path: "{{ atlas_workspace.path }}"
+  become: false
+  register: atlas_transfer_owner
+
+- name: Chuẩn bị tệp để truyền qua SSH
+  ansible.builtin.command:
+    argv: [mv, -T, --, "{{ atlas_snapshot_result.stdout }}", "{{ atlas_workspace.path }}/transfer.tar.gz"]
+
+- name: Cấp quyền đọc tệp sao lưu cho tài khoản SSH hiện tại
+  ansible.builtin.file:
+    path: "{{ atlas_workspace.path }}/transfer.tar.gz"
+    owner: "{{ atlas_transfer_owner.stat.uid }}"
+    mode: '0600'
+
+- name: Ghi bản sao lưu vào repo
+  block:
+    - name: Tạo thư mục nhận tệp riêng
+      ansible.builtin.tempfile:
+        state: directory
+        path: "{{ atlas_backup_dir }}"
+        prefix: .received-
+      delegate_to: localhost
+      become: false
+      register: atlas_received
+
+    - name: Nhận và kiểm checksum truyền tệp
+      ansible.builtin.fetch:
+        src: "{{ atlas_workspace.path }}/transfer.tar.gz"
+        dest: "{{ atlas_received.path }}/archive.tar.gz"
+        flat: true
+        validate_checksum: true
+      become: false
+
+    - name: Công bố bản sao trên máy điều khiển
+      ansible.builtin.command:
+        argv:
+          - python3
+          - "{{ playbook_dir }}/snapshot.py"
+          - publish
+          - "{{ atlas_received.path }}/archive.tar.gz"
+          - "{{ atlas_backup_dir }}/{{ atlas_snapshot_result.stdout | basename }}"
+      delegate_to: localhost
+      become: false
+
+  always:
+    - name: Xóa tệp truyền tạm trên máy điều khiển
+      ansible.builtin.file:
+        path: "{{ atlas_received.path }}"
+        state: absent
+      delegate_to: localhost
+      become: false
+      when: atlas_received.path is defined
