@@ -151,6 +151,12 @@ Giữ release `889e890`, pool 16 và kịch bản 100 lượt. Một truy vấn 
 
 Mỗi lần chạy đạt 3.500 kiểm tra và có 0 lỗi trên 2.400 request. PostgreSQL đối chiếu đủ 100 lượt, 100 receipt, 600 đáp án đã xác nhận và 100 điểm 6/10 mỗi lần. Bộ đếm WAL thuộc toàn cluster, còn P95 từ runner chịu ảnh hưởng của vùng máy tải. Kết quả thử nằm trong khoảng dao động của hai mốc mặc định. Đã trả staging về `commit_delay=0` và xác nhận `/readyz` qua HTTPS. [Mặc định](https://github.com/Anpham120/Atlas-Quizz/actions/runs/48188197624/job/147955255900) · [Thử cấu hình](https://github.com/Anpham120/Atlas-Quizz/actions/runs/48188197624/job/147955704048) · [Sau khi khôi phục](https://github.com/Anpham120/Atlas-Quizz/actions/runs/48188197624/job/147956199299)
 
+### Tên miền staging
+
+- Chuyển địa chỉ chính của Atlas Quizz sang `https://quizz.atlasplatform12.tech`. DNS Name.com trỏ tên miền về VPS. Nginx dùng chứng chỉ Let's Encrypt riêng cho tên miền và chuyển hướng HTTP cùng liên kết qua IP cũ sang HTTPS, giữ nguyên đường dẫn. GitHub Actions dùng địa chỉ staging mới.
+- Timer `atlas-quizz-certbot.timer` gia hạn cả chứng chỉ tên miền và chứng chỉ IP. Kiểm tra mô phỏng gia hạn chứng chỉ tên miền bằng `certbot renew --dry-run` đã qua.
+- Nginx phục vụ các asset Vite có tên chứa mã băm trong `/build/assets/` với cache trình duyệt dài hạn. Kiểm tra qua HTTPS xác nhận trang chủ, asset và `/readyz` trả 200. Smoke k6 một người trên đề mẫu đạt 34/34 kiểm tra và 0 lỗi trên 24 request. PostgreSQL ghi nhận một lượt chốt, một receipt, sáu đáp án xác nhận và điểm 6/10.
+
 ## Phase 7 — Atlas Connect thử nghiệm cục bộ
 
 - Thêm adapter rmcp 3.12.1 trong `src/integrations/mcp/`, dịch vụ credential `src/actions/connections.rs`, migration `create_mcp_credentials`, handler quản trị, trang `Admin/Connect.tsx` và `tests/mcp_smoke.py`. Bảy tool phục vụ schema, parser, draft, batch, kiểm tra và hàng chờ duyệt. Credential có phạm vi, ngày hết hạn, quota và thu hồi. Tool dùng chung parser và dịch vụ draft với web.
