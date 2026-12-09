@@ -186,6 +186,13 @@ Các tình huống riêng trên cùng release `6148e12` đều đạt ngưỡng 
 - Lần chạy systemd đầu tiên tạo dump 724.514 byte với quyền `0600`. `sha256sum --check` thành công. Dùng một container PostgreSQL 17.12 cô lập mạng để khôi phục trong database mới. Nội dung của các bảng đề, phiên bản, câu hỏi, lựa chọn, lượt thi, đáp án, receipt và view điểm có cùng SHA-256 với nguồn. Giữ đủ 630 câu hỏi, 2.432 lượt thi, 14.555 đáp án và 2.426 kết quả. Thời gian khởi động container và khôi phục là 6,8 giây. [Tài liệu pg_restore](https://www.postgresql.org/docs/17/app-pgrestore.html)
 - Timer đang bật. Kho sao lưu hiện ở `/var/backups/atlas-quizz-staging` trên VPS. Mốc phục hồi từ bản sao ngoài VPS vẫn mở.
 
+### Quy trình triển khai theo đợt trên một VPS
+
+- Thêm lệnh `./atlas` và playbook `infrastructure/ansible/`. Ansible triển khai gói binary và asset Linux, khởi động Docker Compose, chạy migration với quyền riêng và kiểm tra `/readyz`. Kết nối ứng dụng dùng role PostgreSQL giới hạn quyền. Dùng một tệp sao lưu chứa dump, khóa ứng dụng và checksum để phục hồi sau khi xóa tài nguyên của instance.
+- Kiểm thử trên Ubuntu 24.04 với Ansible Core 2.20.12 và Docker Compose 5.8.0, bằng một instance riêng của VPS. Chromium kiểm tra tạo tài khoản, nhập và công bố đề, đồng bộ ngoại tuyến, nộp bài và tra cứu kết quả. `cleanup` giải phóng cổng và xóa container, network, volume cùng bản release đã bung. Khi cố ý làm sao lưu thất bại, ứng dụng khởi động lại và hash dữ liệu giữ nguyên.
+- Tệp sao lưu hỏng bị từ chối trước khi dựng instance. Sau khi phục hồi từ tệp `tar.gz` hợp lệ và khởi động lại, hash của tài khoản, câu hỏi, phiên bản đề, lượt thi, đáp án, kết quả và khóa ứng dụng đều trùng nguồn. Role ứng dụng bị PostgreSQL từ chối quyền đổi mật khẩu quản trị, `TRUNCATE` lượt thi và `CREATE` trong schema. Xem [cách vận hành](../README.md#triển-khai-theo-đợt-bằng-ansible).
+- `./atlas package` build thành công gói release khoảng 17 MiB. `./atlas deploy` dùng gói mặc định này để chạy instance mới. `readyz` và trang đăng nhập hoạt động qua header proxy HTTPS. Lệnh phục hồi bị từ chối khi instance đích đang chạy. Hai instance thử đã được dọn và cổng được giải phóng.
+
 ## Phase 7 — Atlas Connect thử nghiệm cục bộ
 
 - Thêm adapter rmcp 3.12.1 trong `src/integrations/mcp/`, dịch vụ credential `src/actions/connections.rs`, migration `create_mcp_credentials`, handler quản trị, trang `Admin/Connect.tsx` và `tests/mcp_smoke.py`. Bảy tool phục vụ schema, parser, draft, batch, kiểm tra và hàng chờ duyệt. Credential có phạm vi, ngày hết hạn, quota và thu hồi. Tool dùng chung parser và dịch vụ draft với web.

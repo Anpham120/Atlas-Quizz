@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""Move Atlas release bundles and PostgreSQL snapshots without exposing credentials."""
+
+import argparse
+import base64
+import hashlib
+import os
+import stat
+import subprocess
+import tarfile
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+DATABASE = "atlas_quizz"
+SNAPSHOT_FILES = ("database.dump", "app-key", "SHA256SUMS")
+POSTGRES_DIR = Path(__file__).resolve().parents[1] / "postgres"
+
+
+def compose(state, project, env_file):
+    return [
+        "docker", "compose", "--project-name", project,
+        "--file", state / "compose.yml", "--env-file", state / env_file,
+    ]
+
+
+def checksums(directory):
+    lines = []
+    for name in SNAPSHOT_FILES[:2]:
+        with (directory / name).open("rb") as content:
+            digest = hashlib.file_digest(content, "sha256").hexdigest()
+        lines.append(f"{digest}  {name}\n")
+    return "".join(lines)
+
+
+def validate_app_key(path):
+    value = path.read_text(encoding="ascii").strip()
+    if not value.startswith("base64:") or len(base64.b64decode(value[7:], validate=True)) != 32:
+        raise ValueError("Khóa ứng dụng trong bản sao lưu không hợp lệ.")
+
+
+def create_snapshot(state, project, backups):
+    validate_app_key(state / "app-key")
+    backups.mkdir(mode=0o700, exist_ok=True)
+    flags = backups.lstat()
+    if not stat.S_ISDIR(flags.st_mode) or stat.S_IMODE(flags.st_mode) != 0o700 or flags.st_uid != os.getuid():
+        raise ValueError("Thư mục backups phải thuộc người chạy lệnh và có quyền 0700.")
+
+    container = subprocess.check_output(
+        compose(state, project, "runtime.env") + ["ps", "--status", "running", "--quiet", "postgres"],
+        text=True,
+    ).strip()
+    if not container:
+        raise ValueError("PostgreSQL của instance chưa chạy.")
+
+    with tempfile.TemporaryDirectory(prefix=".snapshot-", dir=backups) as work:
+        temporary = Path(work)
+        subprocess.run(
+            ["bash", POSTGRES_DIR / "backup.sh"],
+            env={
+                **os.environ,
+                "ATLAS_BACKUP_DIR": work,
+                "ATLAS_BACKUP_CONTAINER": container,
+                "ATLAS_BACKUP_DATABASE": DATABASE,
+            },
+            stdout=subprocess.DEVNULL,
+            check=True,
+        )
+        snapshot = next(temporary.glob("*/database.dump")).parent
+        (snapshot / "app-key").write_bytes((state / "app-key").read_bytes())
+        (snapshot / "SHA256SUMS").write_text(checksums(snapshot), encoding="ascii")
+        pending = temporary / "archive.tar.gz"
+        with tarfile.open(pending, "w:gz") as archive:
+            for name in SNAPSHOT_FILES:
+                archive.add(snapshot / name, arcname=name)
+        with pending.open("rb") as stream:
+            os.fsync(stream.fileno())
+        timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        output = backups / f"{project}-{timestamp}-{temporary.name.removeprefix('.snapshot-')}.tar.gz"
+        os.link(pending, output)
+        directory = os.open(backups, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+        print(output)
+
+
+def extract_snapshot(snapshot, destination):
+    with tarfile.open(snapshot, "r:gz") as archive:
+        members = archive.getmembers()
+        if sorted(item.name for item in members) != sorted(SNAPSHOT_FILES) or any(
+            not item.isfile() for item in members
+        ):
+            raise ValueError("Bản sao lưu chứa danh sách tệp không hợp lệ.")
+        archive.extractall(destination, members=members, filter="data")
+    if (destination / "SHA256SUMS").read_text(encoding="ascii") != checksums(destination):
+        raise ValueError("Checksum của bản sao lưu không khớp.")
+    validate_app_key(destination / "app-key")
+
+
+def restore_database(state, project, dump):
+    with dump.open("rb") as stream:
+        subprocess.run(
+            compose(state, project, "candidate.env")
+            + [
+                "exec", "-T", "--user", "postgres", "postgres",
+                "pg_restore", "--username=postgres", f"--dbname={DATABASE}",
+                "--no-owner", "--no-privileges", "--single-transaction", "--exit-on-error",
+            ],
+            stdin=stream,
+            check=True,
+        )
+
+
+def install_release(source, destination):
+    with tempfile.TemporaryDirectory(prefix=".release-", dir=destination.parent) as work:
+        temporary = Path(work)
+        with tarfile.open(source, "r:gz") as archive:
+            members = archive.getmembers()
+            if any(not member.isfile() and not member.isdir() for member in members):
+                raise ValueError("Release chỉ được chứa tệp và thư mục.")
+            archive.extractall(temporary, members=members, filter="data")
+
+        binary = temporary / "atlas-quizz"
+        if (
+            not binary.is_file()
+            or not os.access(binary, os.X_OK)
+            or not (temporary / "public/build/manifest.json").is_file()
+            or not (temporary / "resources/views").is_dir()
+        ):
+            raise ValueError("Release thiếu binary, giao diện hoặc Vite manifest.")
+
+        for path in temporary.rglob("*"):
+            path.chmod(0o755 if path.is_dir() or path == binary else 0o644)
+        temporary.chmod(0o755)
+        temporary.rename(destination)
+
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser()
+    commands = parser.add_subparsers(dest="action", required=True)
+    create = commands.add_parser("create")
+    create.add_argument("state", type=Path)
+    create.add_argument("project")
+    create.add_argument("backups", type=Path)
+    extract = commands.add_parser("extract")
+    extract.add_argument("source", type=Path)
+    extract.add_argument("destination", type=Path)
+    restore = commands.add_parser("restore")
+    restore.add_argument("state", type=Path)
+    restore.add_argument("project")
+    restore.add_argument("dump", type=Path)
+    release = commands.add_parser("release")
+    release.add_argument("source", type=Path)
+    release.add_argument("destination", type=Path)
+    arguments = parser.parse_args()
+
+    match arguments.action:
+        case "create":
+            create_snapshot(arguments.state, arguments.project, arguments.backups)
+        case "extract":
+            extract_snapshot(arguments.source, arguments.destination)
+        case "restore":
+            restore_database(arguments.state, arguments.project, arguments.dump)
+        case "release":
+            install_release(arguments.source, arguments.destination)
+
+
+if __name__ == "__main__":
+    main()

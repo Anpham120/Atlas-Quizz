@@ -63,6 +63,32 @@ Build bằng cargo build --locked --release và npm ci && npm run build. Chạy 
 
 Chạy `atlas-quizz migrate --force` với role migration trước khi khởi động binary mới. Dùng role runtime riêng theo [quyền PostgreSQL](docs/ARCHITECTURE.md#database-và-vận-hành). Với Nginx trên cùng máy, dùng [cấu hình proxy](infrastructure/nginx/atlas-quizz.conf) trong virtual host HTTPS và bật `ATLAS_TRUST_LOCAL_PROXY=true`. `ATLAS_LOCAL_METRICS=true` bật `/metrics` cho scrape qua loopback. Kết quả kiểm tra nằm trong [báo cáo tiến độ](docs/PROGRESS.md).
 
+## Triển khai theo đợt bằng Ansible
+
+Bộ lệnh `./atlas` chạy trên một VPS Linux từ thư mục repo. Cần Python 3.12 trở lên, `ansible-core`, Docker Compose và quyền dùng Docker. Môi trường kiểm thử dùng Ubuntu 24.04 và `ansible-core 2.20.12`. Cài Ansible một lần bằng các lệnh sau nếu máy chưa có `ansible-playbook`. [Tài liệu Ansible](https://docs.ansible.com/projects/ansible/latest/user_guide/playbooks_intro.html)
+
+```bash
+python3 -m venv .atlas-artifacts/ansible
+.atlas-artifacts/ansible/bin/python -m pip install ansible-core==2.20.12
+export PATH="$PWD/.atlas-artifacts/ansible/bin:$PATH"
+```
+
+```bash
+./atlas deploy atlas-quizz-linux.tar.gz
+./atlas teacher
+./atlas backup
+./atlas cleanup
+./atlas restore backups/ten-ban-sao.tar.gz atlas-quizz-linux.tar.gz
+```
+
+- `deploy` khởi động PostgreSQL, chạy migration, cấp quyền cho kết nối ứng dụng và kiểm tra `/readyz`. Dùng gói `atlas-quizz-linux.tar.gz` từ CI hoặc tạo gói cùng định dạng bằng `./atlas package` trên Linux cùng kiến trúc CPU với VPS. Gói đã build chạy với Docker, Python và Ansible. Nếu bỏ đối số, lệnh dùng gói trong `.atlas-artifacts/` và build bằng Cargo, Node, npm khi chưa có gói.
+- `teacher` hỏi tên và mật khẩu qua terminal cho cơ sở dữ liệu mới. Bản phục hồi đã có tài khoản giáo viên từ dữ liệu gốc.
+- `backup` lưu một tệp `.tar.gz` trong `backups/`. Tệp chứa dữ liệu PostgreSQL, khóa ứng dụng cần cho phiên thi và checksum. Thư mục có quyền `0700`, tệp có quyền `0600` và đường dẫn được Git bỏ qua.
+- `cleanup` dừng ứng dụng để chốt bản sao cuối. Khi bản sao hợp lệ đã nằm trong `backups/`, lệnh xóa container, network, volume PostgreSQL và bản release đã bung của instance này. Nếu sao lưu lỗi, lệnh chạy lại ứng dụng nếu nó đang chạy trước đó. Gói release, bản sao lưu và image Docker dùng chung được giữ để dùng lại.
+- `restore` kiểm checksum, phục hồi vào PostgreSQL của một instance trống rồi khởi động ứng dụng. Dùng lại cùng tên instance và địa chỉ HTTPS để tiếp tục sử dụng liên kết và cookie đã cấp cho trình duyệt.
+
+Ứng dụng lắng nghe mặc định tại `127.0.0.1:18025` và PostgreSQL tại `127.0.0.1:55433` trên VPS. Có thể dùng SSH port forwarding để truy cập nội bộ. Với HTTPS, cấu hình reverse proxy trỏ đến cổng ứng dụng và truyền `Host`, `X-Forwarded-Proto` như [mẫu Nginx](infrastructure/nginx/atlas-quizz.conf). Đặt `ATLAS_APP_URL=https://ten-mien` khi triển khai. Có thể dùng `ATLAS_INSTANCE`, `ATLAS_APP_PORT` và `ATLAS_DB_PORT` để chạy một instance thử riêng. Dùng lại cùng thư mục repo và `ATLAS_INSTANCE` khi chạy `backup`, `cleanup` hoặc `restore`. Bản staging đã cài thủ công dùng tài nguyên riêng.
+
 ## Tài khoản giáo viên trên staging
 
 Mở [Quản trị Atlas Quizz](https://quizz.atlasplatform12.tech/admin) và đăng nhập bằng tài khoản giáo viên. Môi trường staging hiện dùng tên đăng nhập `atlas-stage-teacher`.

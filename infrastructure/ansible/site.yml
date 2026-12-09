@@ -1,0 +1,58 @@
+---
+- name: Vận hành Atlas Quizz trên VPS
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    atlas_operation: "{{ lookup('ansible.builtin.env', 'ATLAS_OPERATION') }}"
+    atlas_root: "{{ lookup('ansible.builtin.env', 'ATLAS_REPO_ROOT') }}"
+    atlas_instance: "{{ lookup('ansible.builtin.env', 'ATLAS_INSTANCE') }}"
+    atlas_state: "{{ lookup('ansible.builtin.env', 'ATLAS_MANAGED_DIR') }}"
+    atlas_project: "{{ lookup('ansible.builtin.env', 'ATLAS_COMPOSE_PROJECT') }}"
+    atlas_backup_dir: "{{ atlas_root }}/backups"
+    atlas_app_port: "{{ lookup('ansible.builtin.env', 'ATLAS_APP_PORT') | default('18025', true) }}"
+    atlas_db_port: "{{ lookup('ansible.builtin.env', 'ATLAS_DB_PORT') | default('55433', true) }}"
+    atlas_url: "{{ lookup('ansible.builtin.env', 'ATLAS_APP_URL') | default('http://127.0.0.1:' ~ atlas_app_port, true) }}"
+    atlas_compose_base: [docker, compose, --project-name, "{{ atlas_project }}", --file, "{{ atlas_state }}/compose.yml"]
+    atlas_compose: "{{ atlas_compose_base + ['--env-file', atlas_state ~ '/runtime.env'] }}"
+    atlas_candidate: "{{ atlas_compose_base + ['--env-file', atlas_state ~ '/candidate.env'] }}"
+    atlas_snapshot_script: "{{ playbook_dir }}/snapshot.py"
+  tasks:
+    - name: Kiểm tra lệnh và phạm vi quản lý
+      ansible.builtin.assert:
+        that:
+          - atlas_operation in ['deploy', 'restore', 'backup', 'cleanup']
+          - atlas_root.startswith('/') and atlas_root != '/'
+          - atlas_instance is match('^[a-z][a-z0-9-]{0,24}$')
+          - atlas_state == atlas_root ~ '/.atlas-deploy/' ~ atlas_instance
+          - atlas_project == 'atlas-quizz-' ~ (atlas_state | hash('sha256'))[:16]
+        quiet: true
+
+    - name: Kiểm tra Docker Compose
+      ansible.builtin.command:
+        argv: [docker, compose, version]
+      changed_when: false
+
+    - name: Kiểm tra trạng thái instance
+      ansible.builtin.stat:
+        path: "{{ atlas_state }}"
+        follow: false
+      register: atlas_existing
+
+    - name: Kiểm tra quyền sở hữu thư mục instance
+      ansible.builtin.assert:
+        that:
+          - not atlas_existing.stat.exists or (atlas_existing.stat.isdir and not atlas_existing.stat.islnk)
+        quiet: true
+
+    - name: Chạy quy trình triển khai
+      ansible.builtin.include_tasks: deploy.yml
+      when: atlas_operation in ['deploy', 'restore']
+
+    - name: Tạo bản sao lưu
+      ansible.builtin.include_tasks: backup.yml
+      when: atlas_operation == 'backup'
+
+    - name: Dọn bản Atlas Quizz được quản lý
+      ansible.builtin.include_tasks: cleanup.yml
+      when: atlas_operation == 'cleanup' and atlas_existing.stat.exists
