@@ -211,10 +211,11 @@ Các tình huống riêng trên cùng release `6148e12` đều đạt ngưỡng 
 - GitHub Actions chạy `./atlas deploy` với quyền đọc GHCR trên runner kiểm thử. Cấu hình Compose dùng digest đã tải. `/readyz`, trang đăng nhập và một tệp JavaScript từ trang trả HTTP 200. `cleanup` tải lại image trước khi sao lưu và giải phóng cổng ứng dụng. [Lần kiểm chứng luồng GHCR và cleanup](https://github.com/Anpham120/Atlas-Quizz/actions/runs/48293841450)
 - Với registry và dữ liệu thử, Ansible build từ Git khi image đã tải thiếu ứng dụng và thay image không khởi động được bằng bản build cùng mã nguồn. Chromium xác nhận nhập, công bố đề, làm bài, đồng bộ ngoại tuyến và chấm điểm. `cleanup` bị chặn nếu image chưa xuất bản hoặc registry mất kết nối. Sau `publish` và `cleanup`, `restore` kéo đúng digest trong bản sao. Hash của tài khoản, đề, lượt thi, đáp án, kết quả và khóa ứng dụng trùng trước khi dọn.
 
-## Phase 7 — Atlas Connect thử nghiệm cục bộ
+## Phase 7 — Atlas Connect qua HTTPS staging
 
 - Thêm adapter rmcp 3.12.1 trong `src/integrations/mcp/`, dịch vụ credential `src/actions/connections.rs`, migration `create_mcp_credentials`, handler quản trị, trang `Admin/Connect.tsx` và `tests/mcp_smoke.py`. Bảy tool phục vụ schema, parser, draft, batch, kiểm tra và hàng chờ duyệt. Credential có phạm vi, ngày hết hạn, quota và thu hồi. Tool dùng chung parser và dịch vụ draft với web.
-- Smoke bằng Python MCP SDK chính thức 1.26.0 xác minh discovery, schema, parse TXT, tạo draft, replay lô, gửi duyệt, quyền chỉ đọc, cách ly connection và thu hồi. Môi trường đã kiểm thử dùng loopback và database fixture. Cổng còn lại cần issuer OAuth 2.1 được kiểm chứng, HTTPS staging, client từ xa và tải hỗn hợp giữa người thi với import. Cách bật chế độ thử và chạy smoke nằm trong README.
+- Smoke ban đầu bằng Python MCP SDK 1.26.0 xác minh các tool và quyền truy cập trên loopback. Sau đó cùng SDK hoàn tất luồng OAuth Authorization Code và PKCE S256 qua HTTPS staging với Keycloak 26.8.0. Bài kiểm tra xác minh metadata, audience, discovery, đọc schema, tạo nháp, nhập lô idempotent, gửi duyệt, cách ly quyền và thu hồi ngay. Tính năng Resource Indicators của Keycloak ở trạng thái thử nghiệm.
+- Bài tải hỗn hợp chạy trên staging cô lập với database fixture. k6 mô phỏng 100 người thi qua TLS từ cùng VPS, đạt 3.400/3.400 kiểm tra và 0 lỗi trên 2.400 request. P95 là 156,16 ms. MCP hoàn tất 8 lô, mỗi lô 25 câu, khi có từ 90 đến 100 lượt đang làm. PostgreSQL đối chiếu đủ 100 lượt nộp, 600 đáp án đã xác nhận, 100 kết quả 10/10, 8 receipt và 200 câu trong nháp.
 
 ## Kiểm tra tổng hợp
 

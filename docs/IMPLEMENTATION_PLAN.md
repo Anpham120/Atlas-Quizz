@@ -64,4 +64,4 @@ Phase 2–7 theo thứ tự trong Master Prompt. Test tải, staging và backup/
 
 - [x] Adapter Streamable HTTP loopback với credential theo kết nối, phạm vi quyền và thu hồi.
 - [x] Luồng tạo nháp, kiểm tra, nhập lô và gửi duyệt bằng Python MCP SDK chính thức trên loopback.
-- [ ] Tích hợp issuer OAuth 2.1, kiểm tra client trên HTTPS staging và chạy tải hỗn hợp cùng lượt thi.
+- [x] Tích hợp issuer OAuth 2.1 với PKCE, kiểm thử MCP SDK qua HTTPS staging và đo 100 lượt thi đồng thời với 8 lô nhập MCP.

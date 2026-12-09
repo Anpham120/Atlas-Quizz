@@ -184,6 +184,12 @@ ansible-playbook -i infrastructure/ansible/inventory.local.yml infrastructure/an
 bash infrastructure/postgres/publish-backup.sh backups/ten-ban-sao.tar.gz ~/.config/atlas-quizz/staging-backup.recipient
 ```
 
+Trên VPS staging hiện tại, lệnh sau tạo dump mới, mã hóa và cập nhật nhánh GitHub trong một lần chạy. Tài khoản chạy lệnh cần quyền `sudo` và quyền push repo.
+
+```bash
+bash infrastructure/postgres/publish-backup.sh --staging ~/.config/atlas-quizz/staging-backup.recipient
+```
+
 Để lấy bản GitHub về và giải mã trên một máy mới, dùng khóa age đã lưu riêng. Tệp `.tar.gz` đầu ra dùng được với lệnh `restore` ở phần Ansible.
 
 ```bash

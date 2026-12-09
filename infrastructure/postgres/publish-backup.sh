@@ -3,17 +3,32 @@ set -euo pipefail
 umask 077
 
 if (($# != 2)); then
-    printf 'Cách chạy: %s <backup.tar.gz> <age-recipient-file>\n' "$0" >&2
+    printf 'Cách chạy: %s <backup.tar.gz|--staging> <age-recipient-file>\n' "$0" >&2
     exit 1
 fi
 
 project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
-archive=$(realpath -e -- "$1")
 recipient=$(realpath -e -- "$2")
 remote=$(git -C "$project" remote get-url origin)
 branch=backups/staging
 work=$(mktemp -d)
-trap 'rm -rf -- "$work"' EXIT
+staging=''
+cleanup() {
+    if [[ -n $staging ]]; then sudo -n rm -rf -- "$staging"; fi
+    rm -rf -- "$work"
+}
+trap cleanup EXIT
+
+if [[ $1 == --staging ]]; then
+    sudo -n systemctl start atlas-quizz-staging-backup.service
+    staging=$(sudo -n mktemp -d /tmp/atlas-staging-export.XXXXXXXX)
+    source=$(sudo -n python3 "$project/infrastructure/ansible/snapshot.py" export-staging \
+        /var/backups/atlas-quizz-staging /etc/atlas-quizz-staging/service.env "$staging")
+    archive="$work/staging.tar.gz"
+    sudo -n cat -- "$source" > "$archive"
+else
+    archive=$(realpath -e -- "$1")
+fi
 
 python3 "$project/infrastructure/ansible/snapshot.py" extract "$archive" "$work/verified"
 git init --quiet --initial-branch "$branch" "$work/repo"

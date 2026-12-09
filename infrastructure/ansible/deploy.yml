@@ -20,7 +20,7 @@
       - atlas_oauth_introspection is match('^https://[a-zA-Z0-9.-]+(:[0-9]+)?/[a-zA-Z0-9._/-]+$')
       - atlas_oauth_secret is match('^[a-zA-Z0-9_-]{32,128}$')
     fail_msg: Kiểm tra địa chỉ HTTPS của issuer và biến ATLAS_MCP_INTROSPECTION_SECRET trên máy điều khiển.
-  when: atlas_oauth_issuer or atlas_oauth_introspection
+  when: (atlas_oauth_issuer | length > 0) or (atlas_oauth_introspection | length > 0)
 
 - name: Xác định commit nguồn trên máy điều khiển
   ansible.builtin.command:
