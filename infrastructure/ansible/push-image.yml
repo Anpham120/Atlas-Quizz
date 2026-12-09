@@ -11,4 +11,4 @@
     msg: >-
       {{ ('Đã đẩy ' ~ atlas_fallback_image ~ ' lên GHCR. Lần triển khai sau sẽ dùng lại image này.')
          if atlas_push.rc | default(1) == 0 else
-         ('Chưa đẩy được image lên GHCR. Đặt ATLAS_GHCR_TOKEN có quyền write:packages trên máy điều khiển để lưu bản build cho lần sau.') }}
+         ('Chưa đẩy được image lên GHCR. Chạy gh auth refresh -s write:packages hoặc đặt ATLAS_GHCR_TOKEN có quyền write:packages trên máy điều khiển để lưu bản build cho lần sau.') }}

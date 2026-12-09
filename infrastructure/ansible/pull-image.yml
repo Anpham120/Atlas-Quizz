@@ -7,7 +7,7 @@
 
 - name: Tải image từ registry
   ansible.builtin.command:
-    argv: "{{ atlas_registry_cli + ['pull', atlas_pull_target] }}"
+    argv: [docker, pull, "{{ atlas_pull_target }}"]
   register: atlas_pull
   changed_when: "'Downloaded newer image' in atlas_pull.stdout"
   failed_when: false

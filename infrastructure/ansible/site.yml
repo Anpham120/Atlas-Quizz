@@ -40,7 +40,7 @@
     atlas_registry_repo: "{{ atlas_image_repository | default(lookup('ansible.builtin.env', 'ATLAS_IMAGE_REPOSITORY') | default('ghcr.io/anpham120/atlas-quizz', true)) }}"
     atlas_requested_image: "{{ atlas_image | default(lookup('ansible.builtin.env', 'ATLAS_IMAGE') | default(atlas_registry_repo ~ ':' ~ (atlas_image_tag | default('latest')), true)) }}"
     atlas_ghcr_user: "{{ lookup('ansible.builtin.env', 'ATLAS_GHCR_USER') | default('Anpham120', true) }}"
-    atlas_ghcr_token: "{{ lookup('ansible.builtin.env', 'ATLAS_GHCR_TOKEN') }}"
+    atlas_ghcr_token: "{{ lookup('ansible.builtin.env', 'ATLAS_GHCR_TOKEN') or lookup('ansible.builtin.pipe', 'gh auth token 2>/dev/null || true') }}"
     atlas_registry_auth: "{{ atlas_registry_repo.startswith('ghcr.io/') and (atlas_ghcr_token | length > 0) }}"
     atlas_registry_cli: "{{ ['docker', '--config', atlas_workspace.path ~ '/registry'] if atlas_registry_auth else ['docker'] }}"
     atlas_teacher_name: "{{ atlas_teacher_user | default(lookup('ansible.builtin.env', 'ATLAS_TEACHER_USER')) }}"

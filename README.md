@@ -102,6 +102,14 @@ Runbook thử image theo thứ tự sau và dùng image đầu tiên khởi đ�
 3. Image build dự phòng cho mã nguồn và kiến trúc CPU này, nếu đã từng được đẩy lên trước đó.
 4. Nếu cả ba đều lỗi, runbook chuyển mã nguồn của commit đang checkout lên máy chủ, build image tại đó rồi đẩy lên GHCR dưới tag `src-<mã nguồn>-<kiến trúc>`. Việc đẩy cần token có quyền `write:packages`. Không có token thì ứng dụng vẫn chạy, chỉ là bản build không được lưu lên GHCR.
 
+Runbook tự dùng token của `gh` CLI trên máy điều khiển. Cấp quyền một lần:
+
+```bash
+gh auth refresh -h github.com -s write:packages
+```
+
+Hoặc đặt token riêng cho lần chạy:
+
 ```bash
 export ATLAS_GHCR_USER=Anpham120
 read -rs ATLAS_GHCR_TOKEN && export ATLAS_GHCR_TOKEN
