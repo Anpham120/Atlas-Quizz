@@ -31,6 +31,7 @@ export default function ExamVersionPage({ version, questions, next, base_url }: 
     const [description, setDescription] = useState(version.description ?? '');
     const [duration, setDuration] = useState(version.duration_minutes);
     const [mode, setMode] = useState(version.feedback_mode);
+    const [advance, setAdvance] = useState(version.advance_seconds);
     const [password, setPassword] = useState('');
     const [passwordAction, setPasswordAction] = useState('keep');
     const [reason, setReason] = useState('');
@@ -66,6 +67,7 @@ export default function ExamVersionPage({ version, questions, next, base_url }: 
             description,
             duration_minutes: duration,
             feedback_mode: mode,
+            advance_seconds: advance,
             password_action: passwordAction,
             password: passwordAction === 'set' ? password : undefined,
         });
@@ -165,6 +167,22 @@ export default function ExamVersionPage({ version, questions, next, base_url }: 
                                 </select>
                             </label>
                             <label>
+                                Đếm ngược trước khi chuyển câu (giây)
+                                <input
+                                    className={field}
+                                    type="number"
+                                    min={0}
+                                    max={30}
+                                    value={advance}
+                                    onChange={(event) =>
+                                        setAdvance(
+                                            Math.min(30, Math.max(0, Math.trunc(event.target.valueAsNumber || 0))),
+                                        )
+                                    }
+                                />
+                            </label>
+                            <p>Từ 0 đến 30 giây. Người thi có thể tắt đếm ngược; 0 giây nghĩa là chuyển câu ngay.</p>
+                            <label>
                                 Mật khẩu đề
                                 <select
                                     className={field}
@@ -200,6 +218,11 @@ export default function ExamVersionPage({ version, questions, next, base_url }: 
                                 <p className="whitespace-pre-wrap wrap-anywhere">{version.description}</p>
                             )}
                             <p>{version.duration_minutes ? `${version.duration_minutes} phút` : 'Không giới hạn'}</p>
+                            <p>
+                                {version.advance_seconds
+                                    ? `Đếm ngược ${version.advance_seconds} giây trước khi chuyển câu`
+                                    : 'Chuyển câu ngay sau khi chọn'}
+                            </p>
                             <Button
                                 disabled={busy}
                                 onClick={() =>

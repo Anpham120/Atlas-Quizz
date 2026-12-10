@@ -31,6 +31,8 @@ struct DraftInput {
     description: Option<String>,
     duration_minutes: Option<i32>,
     feedback_mode: Option<String>,
+    /// Seconds of countdown before moving to the next question, 0 to 30 (default 3).
+    advance_seconds: Option<i32>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -102,6 +104,7 @@ impl AtlasTools {
                     description: input.description,
                     duration_minutes: input.duration_minutes.unwrap_or(0),
                     feedback_mode: input.feedback_mode.unwrap_or_else(|| "instant".into()),
+                    advance_seconds: input.advance_seconds.unwrap_or(3),
                     password: exams::PasswordChange::Keep,
                 },
             )
@@ -194,7 +197,7 @@ impl AtlasTools {
             let next = if more { items.last().map(|item| item.position) } else { None };
             Ok(json!({
                 "draft_id": version.id, "status": version.status, "title": version.title, "description": version.description,
-                "feedback_mode": version.feedback_mode, "duration_minutes": version.duration_minutes,
+                "feedback_mode": version.feedback_mode, "advance_seconds": version.advance_seconds, "duration_minutes": version.duration_minutes,
                 "rejection_reason": version.rejection_reason, "next": next, "questions": items
             }))
         }).await

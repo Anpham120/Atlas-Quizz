@@ -12,6 +12,7 @@ pub struct Version {
     pub description: Option<String>,
     pub duration_minutes: i32,
     pub feedback_mode: String,
+    pub advance_seconds: i32,
     pub has_password: bool,
     pub status: String,
     pub rejection_reason: Option<String>,
@@ -54,6 +55,7 @@ pub struct Settings {
     pub description: Option<String>,
     pub duration_minutes: i32,
     pub feedback_mode: String,
+    pub advance_seconds: i32,
     pub password: PasswordChange,
 }
 
@@ -66,7 +68,7 @@ pub enum PasswordChange {
 pub async fn list(before: Option<i64>) -> laravel::Result<Vec<Version>> {
     db::query!(
         "SELECT v.id, v.exam_id, v.version_no, v.title, v.description, v.duration_minutes, v.feedback_mode,
-                v.password_hash IS NOT NULL AS has_password, v.status, v.rejection_reason, e.public_code, e.is_open,
+                v.advance_seconds, v.password_hash IS NOT NULL AS has_password, v.status, v.rejection_reason, e.public_code, e.is_open,
                 COALESCE(e.published_version_id = v.id, false) AS is_current
          FROM exam_versions v JOIN exams e ON e.id = v.exam_id
          WHERE ({before}::bigint IS NULL OR v.id < {before}) ORDER BY v.id DESC LIMIT 21"
@@ -78,7 +80,7 @@ pub async fn list(before: Option<i64>) -> laravel::Result<Vec<Version>> {
 pub async fn version(id: i64) -> laravel::Result<Version> {
     db::query!(
         "SELECT v.id, v.exam_id, v.version_no, v.title, v.description, v.duration_minutes, v.feedback_mode,
-                v.password_hash IS NOT NULL AS has_password, v.status, v.rejection_reason, e.public_code, e.is_open,
+                v.advance_seconds, v.password_hash IS NOT NULL AS has_password, v.status, v.rejection_reason, e.public_code, e.is_open,
                 COALESCE(e.published_version_id = v.id, false) AS is_current
          FROM exam_versions v JOIN exams e ON e.id = v.exam_id WHERE v.id = {id}"
     )
@@ -113,6 +115,7 @@ pub async fn save(id: i64, settings: Settings) -> laravel::Result<()> {
         || description.is_some_and(|value| value.len() > 64 * 1024 || value.contains('\0'))
         || settings.duration_minutes < 0
         || !matches!(settings.feedback_mode.as_str(), "instant" | "after_submit")
+        || !(0..=30).contains(&settings.advance_seconds)
     {
         return Err(abort_with(422, "Cài đặt đề thi không hợp lệ."));
     }
@@ -124,11 +127,12 @@ pub async fn save(id: i64, settings: Settings) -> laravel::Result<()> {
     };
     let minutes = settings.duration_minutes;
     let mode = settings.feedback_mode;
+    let advance = settings.advance_seconds;
     db::transaction(async |_| {
         lock_editable(id).await?;
         db::query!(
             "UPDATE exam_versions SET title = {title}, description = {description}, duration_minutes = {minutes},
-             feedback_mode = {mode}, password_hash = CASE WHEN {replace} THEN {hash} ELSE password_hash END
+             feedback_mode = {mode}, advance_seconds = {advance}, password_hash = CASE WHEN {replace} THEN {hash} ELSE password_hash END
              WHERE id = {id}"
         )
         .update()
@@ -267,9 +271,9 @@ pub async fn fork(id: i64) -> laravel::Result<i64> {
         let exam = parent_id(id).await?;
         lock_exam(exam).await?;
         let new = db::query!(
-            "INSERT INTO exam_versions (exam_id, version_no, title, description, duration_minutes, password_hash, feedback_mode)
+            "INSERT INTO exam_versions (exam_id, version_no, title, description, duration_minutes, password_hash, feedback_mode, advance_seconds)
              SELECT v.exam_id, (SELECT max(version_no) + 1 FROM exam_versions WHERE exam_id = {exam}),
-                    v.title, v.description, v.duration_minutes, v.password_hash, v.feedback_mode
+                    v.title, v.description, v.duration_minutes, v.password_hash, v.feedback_mode, v.advance_seconds
              FROM exam_versions v WHERE v.id = {id} AND v.status IN ('published', 'rejected') RETURNING exam_versions.id"
         ).scalar::<i64>().await?.ok_or_else(|| abort_with(409, "Chỉ tạo phiên bản từ đề đã xuất bản hoặc bị từ chối."))?;
         db::query!(

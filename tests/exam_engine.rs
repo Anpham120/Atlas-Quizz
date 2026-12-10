@@ -272,6 +272,7 @@ async fn publish(mode: &str, minutes: i32) -> laravel::Result<String> {
             description: None,
             duration_minutes: minutes,
             feedback_mode: mode.into(),
+            advance_seconds: 3,
             password: exams::PasswordChange::Clear,
         },
     )

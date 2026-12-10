@@ -6,6 +6,7 @@ export interface ExamVersion {
     description: string | null;
     duration_minutes: number;
     feedback_mode: 'instant' | 'after_submit';
+    advance_seconds: number;
     has_password: boolean;
     status: 'draft' | 'pending_review' | 'published' | 'rejected';
     rejection_reason: string | null;

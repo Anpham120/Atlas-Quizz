@@ -26,6 +26,8 @@ pub struct UpdateVersion {
     #[validate(min_value(0))]
     duration_minutes: i32,
     feedback_mode: String,
+    #[validate(min_value(0), max_value(30))]
+    advance_seconds: i32,
     password_action: String,
     password: Option<Password>,
 }
@@ -95,6 +97,7 @@ pub async fn update(Params(id): Params<i64>, Valid(input): Valid<UpdateVersion>)
             description: input.description,
             duration_minutes: input.duration_minutes,
             feedback_mode: input.feedback_mode,
+            advance_seconds: input.advance_seconds,
             password,
         },
     )
