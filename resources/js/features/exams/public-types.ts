@@ -15,6 +15,7 @@ export interface AttemptStatus {
     title: string;
     status: 'in_progress' | 'submitted' | 'expired';
     feedback_mode: PublicExam['feedback_mode'];
+    advance_seconds: number;
     server_now: number;
     started_at: number;
     answered_count: number;

@@ -141,19 +141,22 @@ export function useAnswers(attempt: AttemptStatus, initial: Chunk) {
         return true;
     }
 
-    const loadMore = useCallback(async () => {
-        if (next === null) return false;
-        const chunk = await atlasApi<Chunk>(`${base}/questions?after=${next}`);
-        for (const item of chunk.entries) {
-            if (!baseline.current.has(item.id)) baseline.current.set(item.id, item.selected_option_id !== null);
-        }
-        setItems((previous) => [
-            ...previous,
-            ...chunk.entries.filter((entry) => !previous.some((item) => entry.id === item.id)),
-        ]);
-        setNext(chunk.next);
-        return chunk.entries.length > 0;
-    }, [base, next]);
+    const loadMore = useCallback(
+        async (after: number | null = next) => {
+            if (after === null) return null;
+            const chunk = await atlasApi<Chunk>(`${base}/questions?after=${after}`);
+            for (const item of chunk.entries) {
+                if (!baseline.current.has(item.id)) baseline.current.set(item.id, item.selected_option_id !== null);
+            }
+            setItems((previous) => [
+                ...previous,
+                ...chunk.entries.filter((entry) => !previous.some((item) => entry.id === item.id)),
+            ]);
+            setNext(chunk.next);
+            return chunk;
+        },
+        [base, next],
+    );
 
     const answered = items.reduce((count, item) => {
         const queued = pending[item.id];

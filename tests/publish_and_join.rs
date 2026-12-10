@@ -39,12 +39,20 @@ async fn only_published_versions_are_public_and_join_cookies_are_bound(app: Appl
     app.post(&publish).acting_as(&teacher).await.assert_unprocessable();
     app.get("/").await.assert_dont_see("Đề thử xuất bản");
 
+    let settings = json!({
+        "title": "Đề mở có mật khẩu", "duration_minutes": 2, "feedback_mode": "after_submit",
+        "advance_seconds": 5, "password_action": "set", "password": "fixture-exam-password"
+    });
+    let mut too_slow = settings.clone();
+    too_slow["advance_seconds"] = json!(31);
     app.patch(format!("/api/v1/admin/drafts/{draft}"))
         .acting_as(&teacher)
-        .json(json!({
-            "title": "Đề mở có mật khẩu", "duration_minutes": 2, "feedback_mode": "after_submit",
-            "password_action": "set", "password": "fixture-exam-password"
-        }))
+        .json(too_slow)
+        .await
+        .assert_unprocessable();
+    app.patch(format!("/api/v1/admin/drafts/{draft}"))
+        .acting_as(&teacher)
+        .json(settings)
         .await
         .assert_ok();
 
@@ -82,6 +90,7 @@ async fn only_published_versions_are_public_and_join_cookies_are_bound(app: Appl
     let joined = app.post(&path).header("Idempotency-Key", &nonce).json(&input).await;
     joined.assert_ok();
     let id = joined.json()["id"].as_i64().unwrap();
+    assert_eq!(joined.json()["advance_seconds"], 5);
     assert_eq!(
         joined.json()["expires_at"].as_i64().unwrap() - joined.json()["started_at"].as_i64().unwrap(),
         120_000
@@ -163,11 +172,15 @@ async fn only_published_versions_are_public_and_join_cookies_are_bound(app: Appl
         .await;
     fork.assert_ok();
     let next = fork.json()["id"].as_i64().unwrap();
+    let copied = db::query!("SELECT advance_seconds FROM exam_versions WHERE id = {next}")
+        .scalar::<i32>()
+        .await?;
+    assert_eq!(copied, Some(5));
     app.patch(format!("/api/v1/admin/drafts/{next}"))
         .acting_as(&teacher)
         .json(json!({
             "title": "Đề phiên bản mới", "duration_minutes": 0, "feedback_mode": "after_submit",
-            "password_action": "clear"
+            "advance_seconds": 0, "password_action": "clear"
         }))
         .await
         .assert_ok();

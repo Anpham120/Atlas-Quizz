@@ -27,6 +27,7 @@ pub struct AttemptStatus {
     pub title: String,
     pub status: String,
     pub feedback_mode: String,
+    pub advance_seconds: i32,
     pub server_now: i64,
     pub started_at: i64,
     pub answered_count: i64,
@@ -129,7 +130,7 @@ pub async fn join(
                  SELECT {exam}, {nonce_hash}, {payload_hash}, id FROM started
                  RETURNING attempt_id
              )
-             SELECT a.id, v.title, a.status, v.feedback_mode,
+             SELECT a.id, v.title, a.status, v.feedback_mode, v.advance_seconds,
                     (extract(epoch FROM clock_timestamp()) * 1000)::bigint AS server_now,
                     (extract(epoch FROM a.started_at) * 1000)::bigint AS started_at,
                     0::bigint AS answered_count,
@@ -162,7 +163,7 @@ pub async fn authorized_status(id: i64, token: &str) -> laravel::Result<AttemptS
     .update()
     .await?;
     db::query!(
-        "SELECT a.id, v.title, a.status, v.feedback_mode,
+        "SELECT a.id, v.title, a.status, v.feedback_mode, v.advance_seconds,
                 (extract(epoch FROM clock_timestamp()) * 1000)::bigint AS server_now,
                 (extract(epoch FROM a.started_at) * 1000)::bigint AS started_at,
                 (SELECT count(*) FROM attempt_answers aa WHERE aa.attempt_id = a.id AND aa.selected_option_id IS NOT NULL)
